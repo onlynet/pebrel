@@ -599,20 +599,50 @@ pub(super) fn rows_total_height(heights: &[f32], gap: f32) -> f32 {
     }
 }
 
-/// 视口能容纳几行。未量到高度（<= 1px）先展示全部，折叠动画的裁剪高度
-/// 绝不写回窗口——否则混合行高下同样会把列表锁死成零行。
-pub(super) fn visible_row_count(heights: &[f32], avail_h: f32, gap: f32) -> usize {
-    if heights.is_empty() {
-        return 0;
-    }
+/// 从 `start` 行起连续几行放得进视口。窗口长度必须按起始行现算：行高不均，
+/// 同样行数在顶部（两条 26px 的头）放得下、在纯条目区就放不下，拿顶部的
+/// 行数套每个位置会让末位窗口伸出视口（2026-11-28 报：滚到底最后一行被
+/// 裁）。放不下一行就是 0，**绝不**退成一行；未量到高度（<= 1px）先展示到
+/// 末尾，折叠动画的裁剪高度绝不写回窗口——否则混合行高下同样会把列表锁死
+/// 成零行。
+pub(super) fn rows_fit_from(heights: &[f32], start: usize, avail_h: f32, gap: f32) -> usize {
     if avail_h <= 1.0 {
-        return heights.len();
+        return heights.len().saturating_sub(start);
     }
-    let mut show = heights.len();
-    while show > 0 && rows_total_height(&heights[..show], gap) > avail_h + 0.5 {
-        show -= 1;
+    let mut total = 0.0;
+    let mut show = 0;
+    for height in &heights[start.min(heights.len())..] {
+        let next = if show == 0 { *height } else { total + gap + height };
+        if next > avail_h + 0.5 {
+            break;
+        }
+        total = next;
+        show += 1;
     }
     show
+}
+
+/// 以 `end` 行收尾、往前连续几行放得进视口：末位滚动位置底部对齐（恰好
+/// 露出放得下的尾部），也是 reveal 把某行贴到窗口底时的换算。
+pub(super) fn rows_fit_ending_at(heights: &[f32], end: usize, avail_h: f32, gap: f32) -> usize {
+    let Some(last) = heights.len().checked_sub(1) else {
+        return 0;
+    };
+    let end = end.min(last);
+    if avail_h <= 1.0 {
+        return end + 1;
+    }
+    let mut total = 0.0;
+    let mut count = 0;
+    for height in heights[..=end].iter().rev() {
+        let next = if count == 0 { *height } else { total + gap + height };
+        if next > avail_h + 0.5 {
+            break;
+        }
+        total = next;
+        count += 1;
+    }
+    count
 }
 
 /// 每行顶边的前缀偏移（含行间 gap）；第 0 行为 0。thumb 换算与 reveal 共用。
@@ -638,15 +668,26 @@ pub(super) fn row_index_visible(ix: usize, scroll: usize, show: usize) -> bool {
     show > 0 && ix >= scroll && ix < scroll + show
 }
 
-/// 激活行滚进窗口：在窗口上方对齐窗口顶，在下方对齐窗口底。
-pub(super) fn reveal_row(row_ix: usize, scroll: usize, show: usize) -> usize {
+/// 激活行滚进窗口：在窗口上方对齐窗口顶，在下方贴到窗口底（从该行往前
+/// 放得下几行，窗口顶就落在那几行的首行——与末位底部对齐同一口径）。
+pub(super) fn reveal_row(
+    row_ix: usize,
+    scroll: usize,
+    heights: &[f32],
+    avail_h: f32,
+    gap: f32,
+) -> usize {
+    let show = rows_fit_from(heights, scroll, avail_h, gap);
     if show == 0 {
         return 0;
     }
     if row_ix < scroll {
         row_ix
     } else if row_ix >= scroll + show {
-        row_ix + 1 - show
+        match rows_fit_ending_at(heights, row_ix, avail_h, gap) {
+            0 => row_ix,
+            fit => row_ix + 1 - fit,
+        }
     } else {
         scroll
     }
@@ -702,6 +743,17 @@ impl NebulaWorkspace {
         }
         let cwd = view.cwd.as_str();
         if !groupable_cwd(cwd) {
+            return;
+        }
+        // WSL 来宾自有路径（`/home/…`）：宿主读不到 `.git`，根与分支都由来宾
+        // `rev-parse` 探测（`probe_wsl_group_head`，同一条事件沿）落地。这里只
+        // 保证缓存有占位——首帧以 cwd 自身成组，探测落地后并到仓库根；不走下面
+        // 的宿主 `.git/HEAD` 重读，那会把探测到的分支每轮冲成 `None`。
+        if super::task_groups_wsl::guest_location(view.wsl_distro(), cwd).is_some() {
+            self.project_group_cache.entry(cwd.to_owned()).or_insert_with(|| LocalProject {
+                root: SharedString::from(cwd.to_owned()),
+                branch: None,
+            });
             return;
         }
         // 已有条目：根的向上探测只在首见时做一次（深目录无仓库时那条 stat 链
@@ -1366,10 +1418,44 @@ mod tests {
         let heights = [26.0, 46.0, 46.0, 26.0, 46.0];
         let gap = 4.0;
         // 26+4+46+4+46 = 126 > 100；前三行 26+4+46+4+26 = 106 > 100；前二 76 <= 100。
-        assert_eq!(visible_row_count(&heights, 100.0, gap), 2);
+        assert_eq!(rows_fit_from(&heights, 0, 100.0, gap), 2);
+        // 从第 2 行起：46+4+26 = 76 <= 100，再加 46 = 126 > 100。
+        assert_eq!(rows_fit_from(&heights, 2, 100.0, gap), 2);
+        // 以末行收尾往前数：46+4+26 = 76 <= 100，再往前一行 46 = 126 > 100。
+        assert_eq!(rows_fit_ending_at(&heights, heights.len() - 1, 100.0, gap), 2);
         // 未量到高度先全显；空列表为 0。
-        assert_eq!(visible_row_count(&heights, 0.0, gap), 5);
-        assert_eq!(visible_row_count(&[], 100.0, gap), 0);
+        assert_eq!(rows_fit_from(&heights, 0, 0.0, gap), 5);
+        assert_eq!(rows_fit_from(&heights, 2, 0.0, gap), 3);
+        assert_eq!(rows_fit_from(&[], 0, 100.0, gap), 0);
+        assert_eq!(rows_fit_ending_at(&[], 0, 100.0, gap), 0);
+        // 退化视口（矮于末行）：末行自己都放不下就是 0。
+        assert_eq!(rows_fit_from(&[64.0, 64.0], 0, 30.0, 8.0), 0);
+        assert_eq!(rows_fit_ending_at(&[64.0, 64.0], 1, 30.0, 8.0), 0);
+    }
+
+    #[test]
+    fn every_scroll_position_shows_whole_rows_that_fit() {
+        // 分区头 + 组头（26px）之后全是条目（64px）：从顶部数能放 12 行，
+        // 纯条目窗口只放得下 11 行——窗口长度必须按起始行现算，末位底部对齐
+        // （2026-11-28 报：滚到底最后一行被列表底边裁掉）。
+        let mut heights = vec![26.0, 26.0];
+        heights.extend(std::iter::repeat_n(64.0, 20));
+        let gap = 8.0;
+        let avail = 818.0;
+        let tail = rows_fit_ending_at(&heights, heights.len() - 1, avail, gap);
+        assert_eq!(tail, 11, "11 entries (784px) fit, 12 (856px) do not");
+        let max = max_row_scroll(heights.len(), tail);
+        for scroll in 0..=max {
+            let show = rows_fit_from(&heights, scroll, avail, gap);
+            assert!(
+                rows_total_height(&heights[scroll..scroll + show], gap) <= avail + 0.5,
+                "window at {scroll} overflows the viewport"
+            );
+        }
+        // 顶部窗口不缩水：两条 26px 的头让它比纯条目窗口多放一行。
+        assert_eq!(rows_fit_from(&heights, 0, avail, gap), 12);
+        // 末位窗口恰好收在最后一行。
+        assert_eq!(max + rows_fit_from(&heights, max, avail, gap), heights.len());
     }
 
     #[test]
@@ -1382,13 +1468,21 @@ mod tests {
 
     #[test]
     fn reveal_and_clamp_follow_row_indices() {
+        let heights = [46.0; 5];
+        let gap = 4.0;
+        // 均匀行高：视口恰好放两行（96px），三行 146px 放不下。
+        let avail = 100.0;
         assert_eq!(max_row_scroll(5, 2), 3);
         assert_eq!(clamp_row_scroll(9, 3), 3);
         assert!(!row_index_visible(0, 2, 2));
         assert!(row_index_visible(3, 2, 2));
-        assert_eq!(reveal_row(0, 2, 2), 0);
-        assert_eq!(reveal_row(2, 2, 2), 2);
-        assert_eq!(reveal_row(4, 0, 2), 3);
+        assert_eq!(reveal_row(0, 2, &heights, avail, gap), 0);
+        assert_eq!(reveal_row(2, 2, &heights, avail, gap), 2);
+        assert_eq!(reveal_row(4, 0, &heights, avail, gap), 3);
+        // 变行高：视口放得下两条条目（64+8+64 = 136）放不下三条（208）；
+        // 从第 2 行起的窗口是 [2, 4)，揭示第 4 行时贴窗口底 → 顶落在第 3 行。
+        let mixed = [26.0, 26.0, 64.0, 64.0, 64.0];
+        assert_eq!(reveal_row(4, 2, &mixed, 150.0, 8.0), 3);
     }
 
     fn guide_rows() -> Vec<SidebarRow> {

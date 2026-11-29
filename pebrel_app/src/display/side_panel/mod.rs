@@ -850,6 +850,16 @@ impl SidePanel {
         self.vcs_root().map(|root| GitLocation::Local { root: root.to_path_buf() })
     }
 
+    /// 测试缝：直接写入「正跟随 WSL 来宾位置」及其 Git 快照（生产由 `sync_at`
+    /// 写位置、快照工人落快照；工人会真的起 `wsl.exe`，测试无法经它编排）。
+    /// 驱动 Git 视图行点击解析出来宾 site——与 `remote_git::test_bind` 同一取舍。
+    #[cfg(test)]
+    pub(crate) fn test_follow_wsl(&mut self, located: crate::shell_detect::WslCwd, git: GitInfo) {
+        self.followed_wsl = Some(located);
+        self.followed_cwd = None;
+        self.git = Some(std::sync::Arc::new(git));
+    }
+
     pub fn select_git_view(&mut self, view: GitPanelView) {
         self.git_view = view;
         self.selected = None;

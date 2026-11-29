@@ -104,6 +104,7 @@ use tab_presentation::new_tab_insert_index;
 mod tab_scroll;
 mod task_groups;
 mod task_groups_ssh;
+mod task_groups_wsl;
 mod top_tabs;
 mod update_dialog;
 mod vcs_panel;
@@ -660,6 +661,8 @@ pub struct NebulaWorkspace {
     project_group_cache: HashMap<String, task_groups::LocalProject>,
     /// SSH 组头分支 chip 的 LWW 状态，见 [`task_groups_ssh::SshGroupHeads`]。
     ssh_group_heads: task_groups_ssh::SshGroupHeads,
+    /// WSL 来宾分组探测的节流/在途簿记，见 [`task_groups_wsl::GuestProbes`]。
+    wsl_group_probes: task_groups_wsl::GuestProbes,
     recent_sessions: recent_sessions::RecentSessionsState,
     /// 顶栏 tab 的水平滚动；ScrollHandle 负责内容边界钳制。
     top_tabs_scroll: gpui::ScrollHandle,
@@ -940,6 +943,7 @@ impl NebulaWorkspace {
             sidebar_groups: Default::default(),
             project_group_cache: HashMap::new(),
             ssh_group_heads: Default::default(),
+            wsl_group_probes: Default::default(),
             recent_sessions: Default::default(),
             top_tabs_scroll: gpui::ScrollHandle::new(),
             initial_grid,

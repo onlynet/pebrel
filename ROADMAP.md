@@ -30,6 +30,34 @@
 - 命令面板复用旧壳动作目录，文件树复用旧壳 `SidePanel` 模型；GPUI 只负责
   展示和事件适配。当前目录的复制与系统文件管理器打开动作已接线，并按活动
   tab 是否具有本地目录复用旧壳的可用性规则。
+- 2026-11-28 WSL 来宾自有路径（`/home/…`）两处修复（feat/sidebar_tree_v261）：
+  左侧组头分支 chip 改由来宾 `rev-parse` 探测（TitleChanged 沿 2s 节流，组键取
+  仓库根、同仓库子目录并组）；右侧 Git 面板 diff 浮层新增来宾取数站点（此前
+  拿来宾 POSIX 串当宿主 `current_dir`，spawn 即失败落 Error）。回归测试、fmt、
+  架构门禁、非测试构建全过；全量 7 条失败经 stash 对照均为本机存量。决策记录
+  见 `architecture/notes/pebrel_app/gpui_shell/workspace/2026-11-28-wsl-guest-group-probe-and-diff-site.md`。
+  **待验收**：隔离实例开 WSL tab 进 `/home/…` 仓库，人工确认 chip 与 diff 渲染。
+- 2026-11-28 同日两处（同分支，未提交）：
+  - 「新建任务」从 WSL 来宾自有路径（`/home/…`）的 pane 继承来宾身份与目录
+    （此前默认 shell 是 pwsh 时开出落在宿主 home 的 pwsh tab；`/mnt/<盘>` 仍走
+    默认 shell）。隔离子进程测试 `new_tab_from_a_guest_native_wsl_pane_inherits_
+    the_guest_directory` 修前红（新 tab 是 pwsh）、修后绿。note：
+    `architecture/notes/pebrel_app/gpui_shell/workspace/2026-11-28-new-tab-follows-guest-native-wsl-pane.md`。
+  - 设置页背景透明：上游 #1085（76f74be1）把设置面挪出终端卡后无人铺底，
+    无壁纸/无 Mica 的机器整页透出桌面；fork 内给设置面容器补回
+    `settings_content_bg`，壁纸层画在底色之上（预览仍用 peek 层）。容器存在与
+    边到边布局有测试；**像素观感待实机验收**。note：
+    `architecture/notes/pebrel_app/gpui_shell/wallpaper/2026-11-28-settings-surface-background.md`。
+    全量 3280 过 / 7 失败（同昨日基线存量），fmt、架构门禁、非测试构建全过。
+- 2026-11-28 AI Agent 侧栏滚到底最后一行被裁（同分支，未提交）：统一列表的
+  行窗口长度此前从列表顶部数（顶部两条 26px 的头让它比纯条目区多放一行），
+  `max = len − show` 套到末位就伸出视口、被容器 `overflow_hidden` 裁掉——
+  「最近任务」折叠时看起来像被钉底的分区头挡住，展开时是最后一条最近任务。
+  改为窗口长度按起始行现算（`rows_fit_from`）、末位底部对齐
+  （`rows_fit_ending_at`），reveal 贴底与 thumb 视口同口径；经典侧栏不动。
+  性质单测 + 两条 gpui 测试（折叠/展开各一）修前红修后绿，侧栏相关套件
+  132 过；全量 3283 过 / 7 失败（同基线存量），fmt、架构门禁、非测试构建全过。
+  **待验收**：实机滚到底确认最后一行完整、滚动途中无半行。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 

@@ -53,12 +53,13 @@ const STATUS_BUDGET: Duration = Duration::from_secs(8);
 /// 进度回流，预算内界面用转圈表达「在跑」，超时才报错。
 const OP_BUDGET: Duration = Duration::from_secs(30);
 
-/// 项目身份探测（`git rev-parse`，单叉读操作）的时间预算。
-const PROBE_BUDGET: Duration = Duration::from_secs(3);
+/// 项目身份探测（`git rev-parse`，单叉读操作）的时间预算。WSL 来宾分组的探测
+/// （`task_groups_wsl`）同命令同预算。
+pub(super) const PROBE_BUDGET: Duration = Duration::from_secs(3);
 /// 组头分支 chip 探测的节流窗：fish 等无集成 shell 里 checkout 对上报
 /// 协议天生不可见，探测沿 TitleChanged（fish 的 OSC 7 照发）兜底；窗口取
-/// 「跟手」与「每提示符一条 exec」的折中。
-const HEAD_PROBE_THROTTLE: Duration = Duration::from_secs(2);
+/// 「跟手」与「每提示符一条 exec」的折中。WSL 来宾分组同一窗口。
+pub(super) const HEAD_PROBE_THROTTLE: Duration = Duration::from_secs(2);
 
 /// 单个 SSH pane 的远端项目身份：`git rev-parse --abbrev-ref HEAD
 /// --show-toplevel` 一次探测的结果（与远端集成同一条命令、同一输出契约）。

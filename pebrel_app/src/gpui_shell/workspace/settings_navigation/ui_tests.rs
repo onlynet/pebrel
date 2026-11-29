@@ -510,6 +510,118 @@ fn sidebar_scrolls_as_one_list_when_content_overflows(cx: &mut TestAppContext) {
     );
 }
 
+/// 任务超过一屏的 AI Agent 侧栏（20 个 tab，最近任务默认收起）。返回滚轮
+/// 下滚 closure（指针已落在列表上）与列表视口底边读取器（探针写入的原点 +
+/// 高度，即容器 overflow_hidden 的裁剪线）。
+fn overflowing_agent_sidebar(
+    cx: &mut TestAppContext,
+) -> (
+    tempfile::TempDir,
+    Entity<NebulaWorkspace>,
+    VisualTestContext,
+    impl Fn(&mut VisualTestContext, usize),
+    impl Fn(&mut VisualTestContext) -> gpui::Pixels,
+) {
+    use pebrel_settings::TabsPositionName;
+
+    let (directory, workspace, mut cx) = open_workspace(20, cx);
+    enable_agent_sidebar(&mut cx);
+    // 21 个顶栏 tab 超出 1280px，`top-tab-0` 会被裁掉点不到：直接走关闭设置
+    // 的 API，侧栏折叠取即时布局（不走滑动动画）。
+    workspace.update_in(&mut cx, |workspace, window, cx| {
+        workspace.tabs_position = TabsPositionName::Sidebar;
+        workspace.close_settings(window, cx);
+        workspace.sync_settings_layout(true);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    redraw(&mut cx);
+    let probe = workspace.clone();
+    let viewport_bottom = move |cx: &mut VisualTestContext| {
+        probe.read_with(cx, |workspace, _| {
+            workspace.tabs_list_origin.y + px(workspace.tabs_viewport_h)
+        })
+    };
+    let anchor = tab_bounds("sidebar-tab-0", &mut cx).center();
+    cx.simulate_mouse_move(anchor, None, Modifiers::default());
+    redraw(&mut cx);
+    let wheel_down = move |cx: &mut VisualTestContext, notches: usize| {
+        for _ in 0..notches {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: anchor,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-40.0))),
+                modifiers: Modifiers::default(),
+                touch_phase: Default::default(),
+            });
+            redraw(cx);
+        }
+    };
+    (directory, workspace, cx, wheel_down, viewport_bottom)
+}
+
+#[gpui::test]
+fn scrolling_to_the_bottom_shows_the_last_task_above_the_pinned_recent_header(
+    cx: &mut TestAppContext,
+) {
+    // 「最近任务」折叠：分区头钉在列表下方，滚到底最后一个任务要完整露出
+    // （2026-11-28 报：最后一行被列表底边裁掉，看起来像被分区头挡住）。
+    let (_directory, _workspace, mut cx, wheel_down, viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    wheel_down(&mut cx, 40);
+    let last_tab = tab_bounds("sidebar-tab-19", &mut cx);
+    let pinned = tab_bounds("sidebar-recent-toggle", &mut cx);
+    assert!(
+        last_tab.bottom() <= viewport_bottom(&mut cx) + px(0.5),
+        "the last task clears the list viewport"
+    );
+    assert!(
+        last_tab.bottom() <= pinned.origin.y,
+        "the pinned recent header sits below the last task"
+    );
+}
+
+#[gpui::test]
+fn scrolling_to_the_bottom_shows_the_last_recent_task_in_full(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx, wheel_down, viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    // 展开最近任务（每项目封顶 10 条）：列表末尾换成最近任务条目，滚到底
+    // 最后一条同样要完整。
+    workspace.update(&mut cx, |workspace, cx| {
+        let now = std::time::SystemTime::now();
+        let mut sessions = Vec::new();
+        for (project, prefix) in [("D--big-alpha", "s-a-"), (r"D:\big-beta", "s-b-")] {
+            for index in 0..10 {
+                sessions.push(crate::ai_sessions::AiSession::test_session_at(
+                    crate::ai_sessions::AiSessionSource::Claude,
+                    &format!("{prefix}{index}"),
+                    "任务",
+                    project,
+                    now - std::time::Duration::from_secs((index as u64 + 1) * 60),
+                ));
+            }
+        }
+        workspace.recent_sessions.install_test_sessions(sessions);
+        workspace.toggle_recent_sessions(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    redraw(&mut cx);
+    // 展开态没有钉底分区头，默认窗口高度下末位窗口恰好放得下；把列表视口调到
+    // 870px：旧口径（顶部行数套每个位置）末位窗口 13 行 890px 伸出 20px，
+    // 修后末位窗口 12 行 818px。
+    let chrome =
+        900.0 - f32::from(workspace.read_with(&cx, |workspace, _| workspace.tabs_viewport_h));
+    cx.simulate_resize(gpui::size(px(1280.0), px(chrome + 870.0)));
+    cx.run_until_parked();
+    redraw(&mut cx);
+    wheel_down(&mut cx, 80);
+    let last_recent = tab_bounds("recent-session-s-b-9", &mut cx);
+    assert!(
+        last_recent.bottom() <= viewport_bottom(&mut cx) + px(0.5),
+        "the last recent task clears the list viewport"
+    );
+}
+
 #[gpui::test]
 fn section_header_hairlines_fill_the_row(cx: &mut TestAppContext) {
     use pebrel_settings::TabsPositionName;
@@ -1004,4 +1116,21 @@ fn agent_sidebar_reveal_keeps_user_scroll_and_reveals_out_of_window(cx: &mut Tes
             "out-of-window active reveals"
         );
     });
+}
+
+/// 设置面容器自带底色：上游 #1085 把设置页从终端卡挪出后无人铺底，无壁纸、
+/// 无 Mica 的机器上整页透出桌面。像素读不到，这里钉住承载底色的容器存在、
+/// 且铺满标题栏以下的整行（无侧栏、无卡缝）——容器一消失，底色就又没了。
+#[gpui::test]
+fn settings_surface_spans_the_row_below_the_title_bar(cx: &mut TestAppContext) {
+    let (_directory, _workspace, mut window) = open_workspace(0, cx);
+    redraw(&mut window);
+    let title = window.debug_bounds("workspace-titlebar").expect("title bar");
+    let surface = window.debug_bounds("settings-surface").expect("settings surface container");
+    let viewport = window.update(|window, _| window.viewport_size());
+    assert_eq!(surface.left(), px(0.0), "no sidebar or card margin to the left");
+    assert_eq!(surface.top(), title.bottom(), "the surface starts right below the title bar");
+    assert_eq!(surface.size.width, viewport.width, "the surface spans the window width");
+    assert_eq!(surface.bottom(), viewport.height, "the surface reaches the window bottom");
+    window.debug_bounds("settings-content").expect("settings content mounted inside the surface");
 }

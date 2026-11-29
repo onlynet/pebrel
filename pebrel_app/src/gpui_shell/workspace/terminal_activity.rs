@@ -62,6 +62,9 @@ impl NebulaWorkspace {
                 // 无集成 shell（fish 等）里切分支没有上报信号：组级探测
                 // 按节流窗兜底，chip 在窗口 + 网络往返内跟上真实 HEAD。
                 self.probe_ssh_group_head(view, cx);
+                // WSL 来宾自有路径（`/home/…`）宿主读不到 .git：分组键与
+                // chip 同样靠节流探测，在来宾里 rev-parse。
+                self.probe_wsl_group_head(view, cx);
                 cx.notify();
             },
             TerminalViewEvent::Exited => {

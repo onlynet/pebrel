@@ -68,6 +68,42 @@ fn remote_command_shapes_are_shell_safe() {
     assert!(untracked.starts_with("head -c 262144 -- '/my repo/new.txt'"));
 }
 
+/// WSL 来宾取数的命令拼装：与快照 `read_git_wsl`、合并编辑器 `git_command`
+/// 同一形态——`wsl.exe --exec` 之后的参数逐个独立送达（不经 shell），
+/// `git -C <来宾 cwd>` 与 porcelain v2 的 cwd 相对路径同一基准；未跟踪文件
+/// 不走 git diff，用 `head -c` 按字节上限直读与来宾根拼成的绝对路径。
+#[test]
+fn wsl_args_run_git_inside_the_guest_after_the_exec_boundary() {
+    let site = fetch::Site::Wsl { distro: "debian".into(), root: "/home/u/proj".into() };
+    assert_eq!(
+        fetch::wsl_args(&site, "src/a b.rs", fetch::Semantics::Unstaged),
+        [
+            "git",
+            "-C",
+            "/home/u/proj",
+            "--no-optional-locks",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--",
+            "src/a b.rs"
+        ]
+        .map(String::from)
+    );
+    assert!(
+        fetch::wsl_args(&site, "a.rs", fetch::Semantics::Staged).contains(&"--cached".to_string())
+    );
+    assert!(
+        fetch::wsl_args(&site, "a.rs", fetch::Semantics::ConflictVsHead)
+            .contains(&"HEAD".to_string())
+    );
+    assert_eq!(
+        fetch::wsl_args(&site, "new.txt", fetch::Semantics::Untracked),
+        ["head", "-c", "262144", "--", "/home/u/proj/new.txt"].map(String::from)
+    );
+}
+
 #[test]
 fn oversize_or_unparseable_diff_degrades_to_raw() {
     // 空输出（无改动）→ 空 Patch（落地端归入「无文本改动」），不渲染空白原文。

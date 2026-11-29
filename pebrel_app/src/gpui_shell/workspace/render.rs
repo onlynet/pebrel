@@ -293,7 +293,30 @@ impl Render for NebulaWorkspace {
                         row.child(self.render_sidebar_slot(window, cx))
                     })
                     .child(if settings_active {
-                        div().flex_1().min_w_0().children(content)
+                        // 设置面自带底色：#1085 把它从终端卡挪出后无人铺底，
+                        // 无壁纸、无 Mica 的机器上整页透出桌面。底色仍是
+                        // `settings_content_bg`（面板色 × 卡面不透明度，与卡内同一
+                        // 份），壁纸层画在底色之上、内容之下——叠放次序与卡内一致，
+                        // 按住壁纸滑块的预览换 peek 层。
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "settings-surface".to_owned())
+                            .bg(content_background)
+                            .child(if wallpaper_peek {
+                                crate::gpui_shell::wallpaper::peek_layer(
+                                    workspace_strip.clone(),
+                                    cx,
+                                )
+                                .into_any_element()
+                            } else {
+                                crate::gpui_shell::wallpaper::card_layer(
+                                    workspace_strip.clone(),
+                                    cx,
+                                )
+                                .into_any_element()
+                            })
+                            .children(content)
                     } else {
                         // 终端卡（一体化外壳）：唯一的结构分界。圆角、卡缝、投影、
                         // 竖线四项全部来自 `PaneCardStyle`（主题默认叠用户覆盖），

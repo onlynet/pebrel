@@ -1,8 +1,9 @@
 //! 侧栏任务列表的整行滚动（变节距行模型版）。
 //!
-//! 行高不再均匀（组头 26px、条目两行 42–46px），窗口化、reveal 与 thumb
-//! 偏移都基于 [`super::task_groups`] 的前缀和；滚轮仍按整行步进，thumb 仅
-//! 在列表悬停或拖拽时绘制。
+//! 行高不再均匀（组头 26px、条目两行 42–46px）：窗口长度按起始行现算、
+//! 末位底部对齐（[`super::task_groups`] 的 `rows_fit_from` /
+//! `rows_fit_ending_at`），reveal 与 thumb 偏移基于同一份前缀和；滚轮仍按
+//! 整行步进，thumb 仅在列表悬停或拖拽时绘制。
 //!
 //! 「滚到 active」走 pending 标志：事件路径（新建/激活/恢复 tab）只置
 //! [`NebulaWorkspace::tabs_scroll_pending_reveal`]，实际窗口在 render 侧由
@@ -134,7 +135,8 @@ fn tabs_scroll_thumb(bar: &OverlayScrollbar, color: gpui::Hsla) -> gpui::Div {
         .bg(color)
 }
 
-/// render 侧实际生效的行窗口（已按 pending reveal 或钳制修正）。
+/// render 侧实际生效的行窗口（已按 pending reveal 或钳制修正；`show` 是从
+/// `scroll` 行起放得下的行数，随位置变化）。
 pub(super) struct RowsWindow {
     pub(super) scroll: usize,
     pub(super) show: usize,
@@ -182,28 +184,34 @@ impl NebulaWorkspace {
         (heights, offsets)
     }
 
-    /// 当前应显示的行窗口。pending reveal 时把 active tab 所在行滚入视口，
-    /// 否则仅钳制越界。**不写回** `tabs_scroll`——滚轮/拖拽才是持久滚动
-    /// 状态的拥有者，render 只做虚拟修正。
+    /// 当前应显示的行窗口。窗口长度按起始行现算（顶部有两条 26px 的头，
+    /// 纯条目区放不下同样行数）；末位底部对齐——最后一个位置恰好是「从末尾
+    /// 往前放得下的尾部」，最后一行永远整行在视口内（2026-11-28 修复：此前
+    /// 行数从顶部数、`max = len − show`，滚到底最后一行被容器底边裁掉）。
+    /// pending reveal 时把 active tab 所在行滚入视口，否则仅钳制越界。
+    /// **不写回** `tabs_scroll`——滚轮/拖拽才是持久滚动状态的拥有者，render
+    /// 只做虚拟修正。
     pub(super) fn rows_window(&self, rows: &[SidebarRow], heights: &[f32]) -> RowsWindow {
-        let show = task_groups::visible_row_count(
-            heights,
-            self.tabs_viewport_h,
-            tab_row_gap(self.density),
-        );
-        let max = task_groups::max_row_scroll(rows.len(), show);
+        let gap = tab_row_gap(self.density);
+        let avail_h = self.tabs_viewport_h;
+        let tail =
+            task_groups::rows_fit_ending_at(heights, heights.len().saturating_sub(1), avail_h, gap);
+        // 末位最迟落在末行：视口矮到连末行都放不下（放不下就是 0 行）时，
+        // 滚动位置也不越过末行。
+        let max = task_groups::max_row_scroll(heights.len(), tail.max(1));
         let scroll = if self.tabs_scroll_pending_reveal {
             let row_ix = rows
                 .iter()
                 .position(|row| matches!(row, SidebarRow::Tab { ix, .. } if *ix == self.active))
                 .unwrap_or(0);
             task_groups::clamp_row_scroll(
-                task_groups::reveal_row(row_ix, self.tabs_scroll, show),
+                task_groups::reveal_row(row_ix, self.tabs_scroll, heights, avail_h, gap),
                 max,
             )
         } else {
             task_groups::clamp_row_scroll(self.tabs_scroll, max)
         };
+        let show = task_groups::rows_fit_from(heights, scroll, avail_h, gap);
         RowsWindow { scroll, show, max, rows: rows.len() }
     }
 
@@ -265,7 +273,10 @@ impl NebulaWorkspace {
             return None;
         }
         let gap = tab_row_gap(self.density);
-        let viewport = task_groups::rows_total_height(&heights[..window.show], gap).max(1.0);
+        // 视口取末位窗口（底部对齐的那几行）的高：`offsets[max] == content −
+        // viewport` 恰好成立，thumb 在 `max` 正好到轨道底，拖动途中也不随
+        // 当前窗口的高矮呼吸。
+        let viewport = task_groups::rows_total_height(&heights[window.max..], gap).max(1.0);
         let content = task_groups::rows_total_height(heights, gap);
         let width = self.tabs_list_width.max(1.0);
         let height = self.tabs_viewport_h.max(viewport);

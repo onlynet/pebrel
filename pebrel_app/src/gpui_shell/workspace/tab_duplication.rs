@@ -195,7 +195,21 @@ impl NebulaWorkspace {
         else {
             return (launch, None);
         };
-        copy_launch(launch, CopyKind::NewTab, PaneOrigin::of(view.read(cx)))
+        let view = view.read(cx);
+        let origin = PaneOrigin::of(view);
+        // WSL 来宾自有路径（`/home/…`）宿主折不出目录：默认 shell 进不去，按
+        // 「新 tab 跟随默认 shell」只会开一个落在宿主 home 的 tab。改像复制标签
+        // 一样继承聚焦任务的来宾身份与目录——与 SSH 聚焦时的新终端
+        // （`add_terminal` 的 `focused_ssh_origin`）、AI 会话分叉同一口径。
+        // `/mnt/<盘>` 能折回宿主目录，仍走下面的默认 shell 语义。
+        let session = view.session_launch.clone();
+        if origin.guest.is_some()
+            && origin.host_cwd.is_none()
+            && wsl_program_args(&session).is_some()
+        {
+            return copy_launch(session, CopyKind::Duplicate, origin);
+        }
+        copy_launch(launch, CopyKind::NewTab, origin)
     }
 
     /// SSH 聚焦任务的「新建终端」来源（用户 10-13 裁定）：同主机 + 当前

@@ -75,6 +75,85 @@ fn duplicate_bare_wsl_keeps_the_panes_frozen_distribution(cx: &mut TestAppContex
     window.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// 「新建任务」在 WSL 来宾自有路径上像复制标签一样继承来宾：默认 shell 是宿主
+/// shell（`shell=pwsh`）时，`/home/…` 折不出宿主目录，修前 `new_tab_from_focused`
+/// 会开一个落在宿主 home 的 pwsh tab。修复后新 tab 用 pane 自己的 WSL 启动并带
+/// 上 `--cd <来宾 cwd>`——与 SSH 聚焦时的新终端、AI 会话分叉同一口径。
+#[gpui::test]
+fn new_tab_from_a_guest_native_wsl_pane_inherits_the_guest_directory(cx: &mut TestAppContext) {
+    if crate::platform::profile_test_isolation::run_exact_child(
+        "gpui_shell::workspace::tab_duplication::layout_tests::new_tab_from_a_guest_native_wsl_pane_inherits_the_guest_directory",
+        None,
+    ) {
+        return;
+    }
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::gpui_shell::math_view::register(cx);
+        crate::gpui_shell::file_editor::init(cx);
+        crate::gpui_shell::workspace::init(cx);
+        windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
+        cx.set_reduce_motion(true);
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let program = directory.path().join("missing/wsl.exe").to_string_lossy().into_owned();
+    let launch = LaunchSession::Shell {
+        name: "WSL · debian".into(),
+        program: program.clone(),
+        args: vec!["-d".into(), "debian".into()],
+    };
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| {
+            let mut workspace = NebulaWorkspace::new(
+                window,
+                None,
+                None,
+                1,
+                crate::runtime_api::RuntimeHub::new(),
+                windowing::WorkspaceStartup::Empty,
+                windowing::WindowRole::Regular,
+                cx,
+            );
+            // 默认 shell 是宿主 shell：复现 `shell=pwsh` 下从 WSL pane 新建任务。
+            // 基准设置钉出厂默认（隔离本机持久化），只改 shell 一项。
+            let mut settings = crate::gpui_shell::config::Settings::factory_baseline_settings();
+            settings.shell_id = Some("pwsh".into());
+            cx.set_global(settings);
+            workspace.add_terminal_with(launch, None, None, window, cx);
+            let source = workspace.tabs[workspace.active].focused_view().unwrap().clone();
+            source.update(cx, |view, _| {
+                view.cwd = "/home/dev/project".into();
+                let mut options = pebrel_terminal::tty::Options::default();
+                options.shell = Some(pebrel_terminal::tty::Shell::new(
+                    program.clone(),
+                    ["-d", "debian"].map(String::from).to_vec(),
+                ));
+                view.exec_context =
+                    Some(crate::runtime_exec::PaneExecContext::from_pty_options(&options));
+            });
+            // 真实的「新建任务」入口（侧栏 + / 快捷键 / 命令面板都走它）。
+            workspace.add_terminal(window, cx);
+            let opened = workspace.tabs[workspace.active].focused_view().unwrap().read(cx);
+            let LaunchSession::Shell { args, .. } = &opened.session_launch else {
+                panic!("the new task must reopen a shell launch, got {:?}", opened.session_launch);
+            };
+            assert_eq!(
+                args,
+                &[
+                    "--cd".to_owned(),
+                    "/home/dev/project".to_owned(),
+                    "-d".to_owned(),
+                    "debian".to_owned()
+                ],
+                "the new task must reopen the focused task's guest directory"
+            );
+            workspace
+        });
+        Root::new(workspace, window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+}
+
 #[gpui::test]
 fn duplicate_rebuilds_nested_mixed_layout_with_fresh_sessions(cx: &mut TestAppContext) {
     cx.update(|cx| {
