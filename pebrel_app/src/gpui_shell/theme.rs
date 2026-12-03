@@ -2,7 +2,8 @@ mod transition;
 pub(crate) use transition::ThemeTransition;
 
 use gpui::{
-    App, Bounds, Hsla, Pixels, Rgba as GpuiRgba, Styled, Window, fill, hsla, point, px, size,
+    App, Bounds, Hsla, ParentElement as _, Pixels, Rgba as GpuiRgba, Styled, Window, fill, hsla,
+    point, px, size,
 };
 use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
 
@@ -424,6 +425,75 @@ pub fn settings_panel_bg(cx: &App) -> Hsla {
     solid(resolved_skin(cx).panel)
 }
 
+/// 只淡化表面颜色，文字和交互控件保持原来的不透明度；渲染使用已缓存的设置。
+fn settings_surface_opacity(cx: &App) -> f32 {
+    if cx
+        .try_global::<crate::gpui_shell::config::Settings>()
+        .is_some_and(|settings| settings.settings_follow_opacity)
+    {
+        // 壁纸合成会把卡片底色降为零；这里跟随用户的窗口滑块，避免有壁纸时始终全透明。
+        crate::gpui_shell::wallpaper::window_opacity(cx).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+pub(super) fn settings_surface_colors(cx: &App) -> (Hsla, Hsla) {
+    let skin = resolved_skin(cx);
+    let has_wallpaper = crate::gpui_shell::wallpaper::settings_wallpaper_visible(cx);
+    let (mut sidebar, mut content) =
+        settings_surfaces(solid(skin.panel), skin.is_light, has_wallpaper);
+    let opacity = settings_surface_opacity(cx);
+    if has_wallpaper {
+        sidebar.a *= opacity;
+        content.a *= opacity;
+    } else {
+        content.a = opacity;
+        sidebar.a = content.a;
+    }
+    (sidebar, content)
+}
+
+fn settings_surfaces(mut content: Hsla, is_light: bool, has_wallpaper: bool) -> (Hsla, Hsla) {
+    // Match the prototype's roughly 8/255 (dark) and 9/255 (light) difference
+    // on Nord while preserving the tint of the active theme, including custom ones.
+    content.l = content.l.max(0.04);
+    let mut sidebar = content;
+    sidebar.l *= if is_light { 0.96 } else { 0.84 };
+    if has_wallpaper {
+        if is_light {
+            // Keep the light sidebar milky and let more of the image show through the body.
+            sidebar.l += (1.0 - sidebar.l) * 0.60;
+            sidebar.a = 0.68;
+            content.a = 0.44;
+        } else {
+            sidebar.l *= 0.68;
+            content.l *= 0.78;
+            sidebar.a = 0.28;
+            content.a = 0.0;
+        }
+    }
+    (sidebar, content)
+}
+
+pub(super) fn settings_wallpaper_header_fade(cx: &App) -> gpui::Background {
+    let skin = resolved_skin(cx);
+    let mut tint = solid(skin.panel);
+    if skin.is_light {
+        tint.l += (1.0 - tint.l) * 0.32;
+        tint.a = 0.78;
+    } else {
+        tint.l *= 0.40;
+        tint.a = 0.50;
+    }
+    tint.a *= settings_surface_opacity(cx);
+    gpui::linear_gradient(
+        180.0,
+        gpui::linear_color_stop(tint, 0.0),
+        gpui::linear_color_stop(tint.opacity(0.0), 1.0),
+    )
+}
+
 /// Terminal completion colors are derived from the active Nebula skin. The
 /// popup used to switch between two hard-coded black/white palettes, which
 /// made custom themes look as if a foreign window had been pasted on top.
@@ -490,7 +560,7 @@ pub fn settings_hairline(cx: &App) -> Hsla {
     // 浅色底上黑线比深色底上白线更"重"（同 alpha 视觉对比更高），所以浅色
     // 取更低的 alpha。
     let alpha = if sk.is_light { 20 } else { 18 };
-    wash(Rgba::new(sk.ink.r, sk.ink.g, sk.ink.b, alpha))
+    wash(Rgba::new(sk.ink.r, sk.ink.g, sk.ink.b, alpha)).opacity(settings_surface_opacity(cx))
 }
 
 /// Component focus is an input-modality signal. Pointer clicks already show a
@@ -512,7 +582,9 @@ fn sync_component_focus_ring_for_input(last_input_was_keyboard: bool, cx: &mut A
 
 /// 设置卡片借用当前主题的中性色阶，独立于选中与焦点色。
 pub(super) fn settings_card_fill(cx: &App) -> Hsla {
-    settings_card_fill_for_theme(&resolved_theme(cx))
+    let mut fill = settings_card_fill_for_theme(&resolved_theme(cx));
+    fill.a *= settings_surface_opacity(cx);
+    fill
 }
 
 fn settings_card_fill_for_theme(theme: &ResolvedTheme) -> Hsla {
@@ -544,7 +616,7 @@ pub(super) fn settings_card_shadow(cx: &App) -> Vec<gpui::BoxShadow> {
     [(0.06, 0.0, 0.0, 1.0), (0.08, 4.0, 12.0, 0.0)]
         .into_iter()
         .map(|(alpha, y, blur, spread)| gpui::BoxShadow {
-            color: hsla(220.0 / 360.0, 0.4, 0.14, alpha),
+            color: hsla(220.0 / 360.0, 0.4, 0.14, alpha * settings_surface_opacity(cx)),
             offset: point(px(0.0), px(y)),
             blur_radius: px(blur),
             spread_radius: px(spread),
@@ -555,7 +627,7 @@ pub(super) fn settings_card_shadow(cx: &App) -> Vec<gpui::BoxShadow> {
 
 pub(super) fn settings_canvas_tint(cx: &App) -> Hsla {
     if resolved_skin(cx).is_light {
-        hsla(220.0 / 360.0, 0.3, 0.2, 0.022)
+        hsla(220.0 / 360.0, 0.3, 0.2, 0.022 * settings_surface_opacity(cx))
     } else {
         gpui::transparent_black()
     }
@@ -751,15 +823,42 @@ pub(super) fn settings_card(element: gpui::Div, cx: &App) -> gpui::Div {
         return element;
     }
     let mut fill = solid(skin.panel);
-    let backdrop = crate::gpui_shell::wallpaper::wallpaper_available_for_preview(cx);
+    let backdrop = crate::gpui_shell::wallpaper::settings_wallpaper_visible(cx);
     fill.l += (1.0 - fill.l) * 0.035;
     fill.a = if backdrop { 0.50 } else { 1.0 };
-    let glass = GlassSurface {
+    let mut glass = GlassSurface {
         fill,
         border: gpui::white().opacity(0.10),
         sheen: GlassSurface::selection(ink(skin.accent)).sheen,
     };
-    element.rounded(px(12.0)).border_1().border_color(glass.border).bg(glass.background(0.009))
+    let opacity = settings_surface_opacity(cx);
+    glass.fill.a *= opacity;
+    glass.border.a *= opacity;
+    glass.sheen.a *= opacity;
+    element.relative().rounded(px(12.0)).border_1().border_color(glass.border).bg(glass.fill).child(
+        // HTML 的 inset 0 1px 0 从边框内沿起算；按卡高渐变会让长卡的亮边变宽。
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                window.paint_inset_shadows(
+                    bounds,
+                    gpui::Corners::all(px(11.0)),
+                    &[gpui::BoxShadow {
+                        color: glass.sheen,
+                        offset: point(px(0.0), px(1.0)),
+                        blur_radius: px(0.0),
+                        spread_radius: px(0.0),
+                        inset: true,
+                    }],
+                );
+            },
+        )
+        .absolute()
+        .top(px(1.0))
+        .bottom(px(1.0))
+        .left(px(1.0))
+        .right(px(1.0)),
+    )
 }
 
 fn apply_skin_tokens(chrome: &ResolvedTheme, cx: &mut App) {
@@ -949,6 +1048,38 @@ fn apply_skin_tokens(chrome: &ResolvedTheme, cx: &mut App) {
 mod tests {
     use super::{PaneCardStyle, resolve_theme_name, theme_card_persist_updates};
     use pebrel_settings::{RawSettings, RuntimeSettings, ThemeName};
+
+    #[test]
+    fn settings_surfaces_follow_the_reference_across_builtin_themes() {
+        use super::settings_surfaces;
+        use gpui::{Hsla, Rgba, black, white};
+
+        for theme in ThemeName::BUILTIN {
+            let palette = theme.fresh_palette().unwrap();
+            let [r, g, b] = palette.surface;
+            let panel: Hsla = gpui::rgb(u32::from_be_bytes([0, r, g, b])).into();
+            let (sidebar, content) = settings_surfaces(panel, palette.is_light, false);
+            assert!(sidebar.l < content.l, "{theme:?}");
+            assert_eq!((sidebar.a, content.a), (1.0, 1.0));
+
+            let (sidebar, content) = settings_surfaces(panel, palette.is_light, true);
+            let (veil, alpha) = if palette.is_light { (black(), 0.42) } else { (white(), 0.56) };
+            let backdrop = panel.blend(veil.opacity(alpha));
+            let luma = |color| {
+                let color: Rgba = backdrop.blend(color).into();
+                0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+            };
+            if palette.is_light {
+                assert!(luma(sidebar) > luma(content), "{theme:?}");
+            } else {
+                assert!(luma(sidebar) < luma(content), "{theme:?}");
+            }
+            assert_eq!(
+                (sidebar.a, content.a),
+                if palette.is_light { (0.68, 0.44) } else { (0.28, 0.0) }
+            );
+        }
+    }
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]

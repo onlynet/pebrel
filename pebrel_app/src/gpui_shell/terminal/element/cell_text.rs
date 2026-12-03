@@ -8,7 +8,7 @@
 //! 彩色 emoji 的 advance 被 macOS 位图 strike 量化，只能迭代收敛（见
 //! [`fit_emoji_font_size`]）。
 
-use gpui::{App, Pixels, SharedString, TextRun, Window, point};
+use gpui::{App, Pixels, SharedString, TextRun, Window, WindowTextSystem, point};
 
 use super::Hsla;
 
@@ -97,7 +97,7 @@ fn fit_emoji_font_size(target: f32, font_size: f32, mut measure: impl FnMut(f32)
 /// AppleColorEmoji 置位；Windows DirectWrite 不置位，维持既有线性路径，
 /// 已验证的 Windows 行为不变）。
 pub(super) fn shape_cell_text(
-    window: &mut Window,
+    text_system: &WindowTextSystem,
     text: &str,
     font_size: Pixels,
     run: &TextRun,
@@ -106,27 +106,19 @@ pub(super) fn shape_cell_text(
 ) -> gpui::ShapedLine {
     let shared: SharedString = text.into();
     let runs = std::slice::from_ref(run);
-    let shaped = window.text_system().shape_line(shared.clone(), font_size, runs, None);
+    let shaped = text_system.shape_line(shared.clone(), font_size, runs, None);
     if shaped.runs.iter().any(|run| run.glyphs.iter().any(|glyph| glyph.is_emoji)) {
         let size =
             fit_emoji_font_size(emoji_fit_target(f32::from(span)), f32::from(font_size), |size| {
-                f32::from(
-                    window
-                        .text_system()
-                        .shape_line(shared.clone(), gpui::px(size), runs, None)
-                        .width,
-                )
+                f32::from(text_system.shape_line(shared.clone(), gpui::px(size), runs, None).width)
             });
         // 末次塑形命中行缓存：迭代里已量过同一 (文本, 字号)，这里零成本取回。
-        return window.text_system().shape_line(shared, gpui::px(size), runs, None);
+        return text_system.shape_line(shared, gpui::px(size), runs, None);
     }
     match overwide_shrink_ratio(text, shaped.width, span, wide) {
-        Some(ratio) => window.text_system().shape_line(
-            shared,
-            gpui::px(f32::from(font_size) * ratio),
-            runs,
-            None,
-        ),
+        Some(ratio) => {
+            text_system.shape_line(shared, gpui::px(f32::from(font_size) * ratio), runs, None)
+        },
         None => shaped,
     }
 }
@@ -144,7 +136,7 @@ fn paint_cell_text(
     span: Pixels,
     wide: bool,
 ) {
-    let shaped = shape_cell_text(window, &text, font_size, &run, span, wide);
+    let shaped = shape_cell_text(window.text_system(), &text, font_size, &run, span, wide);
     let _ = shaped.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
 }
 
@@ -205,6 +197,37 @@ pub(super) fn grid_text(
 
 #[cfg(test)]
 mod tests {
+    // Linux headless GPUI uses the real font shaper, without requiring a GPU.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_wide_glyph_fits_its_compact_two_cell_span() {
+        use crate::font_install::{REQUIRED_FONT_BYTES, REQUIRED_FONT_FAMILY};
+        use gpui::{Hsla, TextRun, WindowTextSystem, font, px};
+        use std::borrow::Cow;
+
+        let app = gpui_platform::headless();
+        let shaper = WindowTextSystem::new(app.text_system());
+        shaper.add_fonts(vec![Cow::Borrowed(REQUIRED_FONT_BYTES)]).unwrap();
+        let run = |text: &str| TextRun {
+            len: text.len(),
+            font: font(REQUIRED_FONT_FAMILY),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let size = px(13.0);
+        let narrow = shaper.shape_line("M".into(), size, &[run("M")], None);
+        let span = px(narrow.width.as_f32().floor() * 2.0);
+        let glyph = "漢";
+        let natural = shaper.shape_line(glyph.into(), size, &[run(glyph)], None);
+        assert!(natural.width > span * 1.1, "fixture must overflow the compact grid");
+
+        let fitted = super::shape_cell_text(&shaper, glyph, size, &run(glyph), span, true);
+        assert!(fitted.width > px(0.0) && fitted.width <= span + px(0.05));
+        assert_eq!(fitted.runs[0].glyphs[0].id, natural.runs[0].glyphs[0].id);
+    }
+
     /// emoji/全宽 fallback 的缩放判据：只缩真正溢出跨度的字形，PUA 图标与
     /// 容差内的正常越界保持原样（口径同旧壳 `glyph_cache::load_glyph`）。
     mod overwide_fitting {

@@ -5,6 +5,9 @@ impl SettingsPane {
         cx.observe_window_activation(window, |pane, window, cx| {
             if !window.is_window_active() {
                 pane.set_wallpaper_peek(false, cx);
+                if pane.settings_scroll_drag.take().is_some() {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -681,6 +684,9 @@ impl SettingsPane {
             runtime,
             launch_at_login: crate::platform::startup::launch_at_login(),
             active_section: 1,
+            nav_scroll: gpui::ScrollHandle::new(),
+            content_scroll: gpui::ScrollHandle::new(),
+            settings_scroll_drag: None,
             agents: agents::AgentSettingsState::new(cx),
             mobile: mobile::MobileState::new(window, cx),
             plugins: plugins::PluginsState::new(),
@@ -805,6 +811,9 @@ impl SettingsPane {
                     .placeholder(localized_input_placeholder("backup_secret", language))
             }),
             keymap_capture: None,
+            keymap_shortcut_pending: false,
+            keymap_shortcut_task: None,
+            keymap_shortcut_feedback: None,
             keymap_capture_preview: String::new(),
             keymap_binds: pebrel_settings::keybind_pairs(),
             slider_persist: None,

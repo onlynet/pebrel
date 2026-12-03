@@ -787,7 +787,7 @@ impl Element for TerminalElement {
                     cells = &remaining[count..];
                 } else {
                     let shaped = shape_cell_text(
-                        window,
+                        window.text_system(),
                         &cell.text,
                         font_size,
                         &run,
