@@ -796,7 +796,7 @@ fn sidebar_groups_tabs_under_a_collapsible_header(cx: &mut TestAppContext) {
         );
         assert!(workspace.sidebar_groups.collapsed.values().all(|collapsed| *collapsed));
     });
-    let header_again = tab_bounds("sidebar-group-workspace", &mut cx);
+    tab_bounds("sidebar-group-workspace", &mut cx);
     assert!(cx.debug_bounds("sidebar-tab-0").is_none(), "collapsed group hides its entries");
     workspace.update(&mut cx, |workspace, cx| {
         workspace.toggle_sidebar_group("workspace".into(), cx);

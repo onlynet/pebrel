@@ -131,7 +131,7 @@ impl NebulaWorkspace {
         depth: usize,
         count: usize,
         expanded: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;

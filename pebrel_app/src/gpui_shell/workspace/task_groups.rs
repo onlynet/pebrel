@@ -785,7 +785,7 @@ impl NebulaWorkspace {
     /// 折叠/展开 SSH 段（用户 10-19 裁定：「SSH 主机」子分区头收起全部主机
     /// 块，与「当前任务」总折叠、项目组折叠同一交互模式）。折叠即时生效，
     /// 行数变化后就地钳制滚动窗口（同 `toggle_tree_tabs_section`）。
-    pub(super) fn toggle_ssh_section(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn toggle_ssh_section(&mut self, cx: &mut gpui::Context<'_, Self>) {
         self.ssh_section_collapsed = !self.ssh_section_collapsed;
         // 行移位，菜单锚定的那一行不在原处了。
         self.tab_menu = None;
@@ -882,7 +882,7 @@ impl NebulaWorkspace {
         tabs: usize,
         collapsed: bool,
         window: &mut Window,
-        cx: &Context<Self>,
+        cx: &Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1085,7 +1085,7 @@ impl NebulaWorkspace {
     }
 
     /// 折叠/展开一个项目分组。组行数随之变化，就地精确钳制滚动窗口。
-    pub(super) fn toggle_sidebar_group(&mut self, key: SharedString, cx: &mut Context<Self>) {
+    pub(super) fn toggle_sidebar_group(&mut self, key: SharedString, cx: &mut Context<'_, Self>) {
         let collapsed = self.sidebar_groups.collapsed.entry(key).or_insert(false);
         *collapsed = !*collapsed;
         // 行移位，右键菜单锚定的那一行不在原处了（同 `toggle_tabs_section`）。

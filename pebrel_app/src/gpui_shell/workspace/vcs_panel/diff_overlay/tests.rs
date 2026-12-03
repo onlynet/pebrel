@@ -20,7 +20,7 @@ struct OverlayProbe {
     underlay_focus: gpui::FocusHandle,
 }
 impl Render for OverlayProbe {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let underlay_focus = self.underlay_focus.clone();
         div()
             .relative()

@@ -350,7 +350,7 @@ mod tests {
         cx: &mut VisualTestContext,
     ) {
         let before: Vec<_> = terminals.iter().map(|terminal| painted(terminal, cx).count).collect();
-        let phase = workspace.read_with(cx, |workspace, cx| {
+        let phase = workspace.read_with(cx, |workspace, _| {
             assert!(workspace.spinner_visible.get(), "a real running badge must be painted");
             workspace.spinner_phase
         });

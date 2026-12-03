@@ -250,7 +250,7 @@ impl NebulaWorkspace {
         name: &SharedString,
         tabs: usize,
         collapsed: bool,
-        cx: &Context<Self>,
+        cx: &Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;

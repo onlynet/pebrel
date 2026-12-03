@@ -948,7 +948,7 @@ impl TerminalView {
     /// 第一次 cd 的探测沿——用户 10-15 现场的「要再回车一次才跟随」正是
     /// 4s 窗口造成的）。远端 pane 不走这里：进程树在远端，那边有
     /// `ssh_sftp::remote_cwd` 的 /proc 探测。
-    pub(super) fn probe_process_cwd(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn probe_process_cwd(&mut self, cx: &mut Context<'_, Self>) {
         if self.exited.is_some()
             || self.ssh_destination.is_some()
             || self.cwd_self_reporting(std::time::Duration::from_secs(1))

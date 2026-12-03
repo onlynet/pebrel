@@ -12,7 +12,9 @@
 //! 不走宿主 git + UNC：`\\wsl.localhost\…` 依赖 9P 重定向，不保证可达
 //! （[`crate::shell_detect::wsl_unc_cwd`]）；来宾里的 git 什么都不缺，命令形态与
 //! 快照 `read_git_wsl`、合并编辑器 `git_command` 同款。
-use super::remote_git::{HEAD_PROBE_THROTTLE, PROBE_BUDGET};
+use super::remote_git::HEAD_PROBE_THROTTLE;
+#[cfg(not(test))]
+use super::remote_git::PROBE_BUDGET;
 use super::task_groups::LocalProject;
 use super::*;
 use crate::shell_detect::WslCwd;
@@ -93,7 +95,7 @@ impl NebulaWorkspace {
     pub(super) fn probe_wsl_group_head(
         &mut self,
         view: &gpui::Entity<TerminalView>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         // 缓存键与 `resolve_project_group`/`tab_group_info` 同一个原始 cwd 串；
         // 命令里的 `-C` 用已 trim 的来宾路径。
@@ -136,7 +138,7 @@ impl NebulaWorkspace {
 
     /// 探测落地：按发出时的 cwd 写回 `project_group_cache`，下一帧 render 自然
     /// 重算组键与 chip。
-    pub(super) fn apply_wsl_probe(&mut self, cwd: &str, stdout: &str, cx: &mut Context<Self>) {
+    pub(super) fn apply_wsl_probe(&mut self, cwd: &str, stdout: &str, cx: &mut Context<'_, Self>) {
         self.wsl_group_probes.in_flight.remove(cwd);
         self.project_group_cache.insert(cwd.to_owned(), guest_probe_entry(cwd, stdout));
         cx.notify();
@@ -233,7 +235,7 @@ mod ui_tests {
         cwd: &str,
         missing: &Path,
         window: &mut Window,
-        cx: &mut Context<NebulaWorkspace>,
+        cx: &mut Context<'_, NebulaWorkspace>,
     ) -> TerminalPane {
         let pane = workspace.new_pane(
             (80, 24),
@@ -305,7 +307,7 @@ mod ui_tests {
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
-        let (_, window) = cx.add_window_view(|window, cx| {
+        let (_, _window) = cx.add_window_view(|window, cx| {
             let entity = cx.new(|cx| {
                 let mut workspace = NebulaWorkspace::new(
                     window,

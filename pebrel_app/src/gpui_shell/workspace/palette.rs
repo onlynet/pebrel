@@ -736,7 +736,7 @@ impl NebulaWorkspace {
         &self,
         placeholder: &'static str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.command_palette_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.command_palette_input.update(cx, |input, cx| {
@@ -767,7 +767,11 @@ impl NebulaWorkspace {
         0
     }
 
-    pub(super) fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_command_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.command_palette_open {
             self.close_command_palette(window, cx);
             return;
@@ -796,7 +800,11 @@ impl NebulaWorkspace {
         self.quick_jump_filter = None;
     }
 
-    pub(super) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_command_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !self.command_palette_open {
             return;
         }
@@ -805,7 +813,11 @@ impl NebulaWorkspace {
         cx.notify();
     }
 
-    pub(super) fn move_command_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+    pub(super) fn move_command_palette_selection(
+        &mut self,
+        delta: isize,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !self.command_palette_open {
             return;
         }
@@ -824,7 +836,11 @@ impl NebulaWorkspace {
         cx.notify();
     }
 
-    pub(super) fn open_quick_jump_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_quick_jump_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.command_manager_open = false;
         self.shell_picker_open = false;
         self.launcher_filter = crate::display::command_palette::LauncherFilter::All;
@@ -841,7 +857,7 @@ impl NebulaWorkspace {
     }
 
     /// 三点 / Ctrl+K：旧壳 `NewTabMenu` → `open_shell_menu` → `PaletteMode::Profiles`。
-    pub(super) fn open_shell_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_shell_palette(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.command_manager_open = false;
         let default_shell_id = crate::platform::shell::effective_shell_id(
             cx.try_global::<crate::gpui_shell::config::Settings>()
@@ -873,7 +889,7 @@ impl NebulaWorkspace {
         cx.notify();
     }
 
-    pub(super) fn toggle_shell_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_shell_palette(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.command_palette_open && self.shell_picker_open {
             self.close_command_palette(window, cx);
             return;
@@ -885,7 +901,7 @@ impl NebulaWorkspace {
         &mut self,
         filter: WorkspacePaletteFilter,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         match filter {
             WorkspacePaletteFilter::Launcher(filter) => {
@@ -949,7 +965,7 @@ impl NebulaWorkspace {
         &mut self,
         detected: crate::shell_detect::DetectedShell,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.dismiss_palette_state();
         let shell = detected.shell();
@@ -971,7 +987,7 @@ impl NebulaWorkspace {
         &mut self,
         profile: crate::config::ui_config::Profile,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.dismiss_palette_state();
         let launch = shell_launch::profile_launch_session(profile);
@@ -988,7 +1004,7 @@ impl NebulaWorkspace {
         &mut self,
         action: crate::display::command_palette::PaletteAction,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         use crate::display::command_palette::PaletteAction;
 

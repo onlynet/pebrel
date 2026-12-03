@@ -289,7 +289,7 @@ fn untracked_from_capped(text: &str) -> Fetched {
 pub(super) fn spawn(
     generation: u64,
     target: &super::OverlayTarget,
-    cx: &mut Context<NebulaWorkspace>,
+    cx: &mut Context<'_, NebulaWorkspace>,
 ) {
     let site = target.site.clone();
     let path = target.path.clone();

@@ -187,12 +187,6 @@ pub(super) fn split_badge(count: usize, label_px: f32, ink: Hsla, fill: Hsla) ->
         .child(SharedString::from(count.to_string()))
 }
 
-/// 胶囊在行内占的水平预算（含左侧 gap）：侧栏标题的列数换算要按同一份减法
-/// 扣掉它，否则省略号会压到胶囊上。
-pub(super) fn split_badge_slot_w(label_px: f32) -> f32 {
-    (label_px * 1.18).max(15.0) * 1.25 + 8.0
-}
-
 /// 广播记号：中心点 + 左右各两段同心弧。fork 的 `IconName` 里没有
 /// radio/broadcast（已核对 `crates/ui/src/icon.rs`），与其硬凑一个语义不对的
 /// 现成图标，不如自绘——弧沿用 `sidebar.rs::spinner` 那套"沿弧铺圆点"的画法，

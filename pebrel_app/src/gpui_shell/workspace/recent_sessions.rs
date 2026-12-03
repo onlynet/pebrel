@@ -280,10 +280,6 @@ struct RecentSessionLaunch {
 }
 
 impl RecentSessionLaunch {
-    fn of(session: &crate::ai_sessions::AiSession) -> Self {
-        Self { source: session.source, id: session.id.clone(), project: session.project.clone() }
-    }
-
     fn resume_command(&self) -> Option<String> {
         self.source.resume_command(&self.id)
     }
@@ -303,7 +299,7 @@ impl NebulaWorkspace {
     }
 
     /// canvas 探针的幂等回调（见模块头）。每帧最多一次真实工作。
-    pub(super) fn remember_recent_sessions_gate(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn remember_recent_sessions_gate(&mut self, cx: &mut gpui::Context<'_, Self>) {
         if self.recent_sessions.polling || !self.recent_sessions_visible(cx) {
             return;
         }
@@ -312,7 +308,7 @@ impl NebulaWorkspace {
 
     /// 启动门控轮询循环。循环自身裁定去留：门控失效即置 `polling = false`
     /// 并退出，探针会在下次可见时重新拉起。
-    fn ensure_recent_sessions_polling(&mut self, cx: &mut gpui::Context<Self>) {
+    fn ensure_recent_sessions_polling(&mut self, cx: &mut gpui::Context<'_, Self>) {
         if self.recent_sessions.polling {
             return;
         }
@@ -341,7 +337,7 @@ impl NebulaWorkspace {
 
     /// tick 内的扫描调度：无在途扫描且 [`should_scan`] 到期才发起新一轮
     /// （展开按刷新间隔；收起只在从未统计或身份置脏时补一次）。
-    fn maybe_start_recent_scan(&mut self, cx: &mut gpui::Context<Self>) {
+    fn maybe_start_recent_scan(&mut self, cx: &mut gpui::Context<'_, Self>) {
         if self.recent_sessions.pending.is_some()
             || !should_scan(self.recent_sessions.collapsed, self.recent_sessions.last_refresh)
         {
@@ -370,7 +366,7 @@ impl NebulaWorkspace {
         self.recent_sessions.last_refresh = None;
     }
 
-    pub(super) fn toggle_recent_sessions(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn toggle_recent_sessions(&mut self, cx: &mut gpui::Context<'_, Self>) {
         self.recent_sessions.collapsed = !self.recent_sessions.collapsed;
         // 行移位：右键菜单锚定的行不在原处了（同 `toggle_tabs_section`）。
         self.tab_menu = None;
@@ -385,7 +381,7 @@ impl NebulaWorkspace {
         row_w: f32,
         count: usize,
         collapsed: bool,
-        cx: &gpui::Context<Self>,
+        cx: &gpui::Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -474,7 +470,7 @@ impl NebulaWorkspace {
         name: &SharedString,
         sessions: usize,
         collapsed: bool,
-        cx: &gpui::Context<Self>,
+        cx: &gpui::Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -572,7 +568,7 @@ impl NebulaWorkspace {
         &self,
         row_w: f32,
         scanning: bool,
-        cx: &gpui::Context<Self>,
+        cx: &gpui::Context<'_, Self>,
     ) -> gpui::AnyElement {
         let faint = crate::gpui_shell::theme::faint_ink(cx);
         let settings = cx.try_global::<crate::gpui_shell::config::Settings>();
@@ -605,7 +601,7 @@ impl NebulaWorkspace {
         row_ix: usize,
         row_w: f32,
         session: &RecentSessionRow,
-        cx: &gpui::Context<Self>,
+        cx: &gpui::Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;

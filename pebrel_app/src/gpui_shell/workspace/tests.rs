@@ -1033,7 +1033,7 @@ mod ssh_sidebar_group_tests {
         workspace: &mut NebulaWorkspace,
         remote_cwd: Option<&str>,
         window: &mut Window,
-        cx: &mut Context<NebulaWorkspace>,
+        cx: &mut Context<'_, NebulaWorkspace>,
     ) -> TerminalPane {
         workspace.new_pane(
             (80, 24),
@@ -1316,7 +1316,7 @@ mod ssh_sidebar_group_tests {
                         assert_eq!(cwd.as_deref(), Some("/srv/work/pebrel/src"));
                         assert!(resume_target.is_none(), "a plain split spawns a fresh shell");
                     },
-                    other => panic!(
+                    _ => panic!(
                         "a split from an SSH pane must stay on the same SSH host, got a different launch variant"
                     ),
                 }

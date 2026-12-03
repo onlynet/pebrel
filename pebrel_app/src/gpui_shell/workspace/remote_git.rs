@@ -447,7 +447,7 @@ impl NebulaWorkspace {
     pub(super) fn probe_ssh_group_head(
         &mut self,
         view: &gpui::Entity<crate::gpui_shell::terminal::view::TerminalView>,
-        cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<'_, Self>,
     ) {
         let (destination, cwd, git_root, project_root) = {
             let view = view.read(cx);

@@ -156,7 +156,7 @@ impl NebulaWorkspace {
         status: char,
         remote: bool,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         // 同目标判等必须连来源一起比：路径 + 语义相同但 site/remote 不同
         // （本地 pane 开着、抽屉切到远端视图再点同一路径）时若误判 no-op，
@@ -183,7 +183,7 @@ impl NebulaWorkspace {
         cx.notify();
     }
 
-    pub(super) fn close_diff_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_diff_overlay(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.vcs_list.diff_overlay.target.take().is_some() {
             self.vcs_list.diff_overlay.phase = Phase::Loading;
             // 焦点回活动 tab（设计 §5.3）。focus_active 对无可回落视图的
@@ -205,7 +205,7 @@ impl NebulaWorkspace {
         &mut self,
         generation: u64,
         fetched: Result<fetch::Fetched, ()>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.vcs_list.diff_overlay.generation != generation
             || self.vcs_list.diff_overlay.target.is_none()
@@ -253,7 +253,7 @@ impl NebulaWorkspace {
     }
 
     /// Error 态重试：同一目标重发获取，generation 递增作废在途响应。
-    fn retry_diff_fetch(&mut self, cx: &mut Context<Self>) {
+    fn retry_diff_fetch(&mut self, cx: &mut Context<'_, Self>) {
         let Some(target) = self.vcs_list.diff_overlay.target.clone() else { return };
         self.vcs_list.diff_overlay.phase = Phase::Loading;
         self.vcs_list.diff_overlay.generation =
@@ -267,7 +267,7 @@ impl NebulaWorkspace {
     /// 用旧计数，split→unified 会把尾部 unified 行挡在计数之外永不渲染；
     /// 计数重置连带位置回顶（模式持久即可，滚动位置不跨切换保留）。
     /// 同模式重复点击是 no-op（不重置计数/滚动）。
-    fn toggle_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+    fn toggle_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<'_, Self>) {
         if mode == self.vcs_list.diff_overlay.mode {
             return;
         }
@@ -285,7 +285,7 @@ impl NebulaWorkspace {
     pub(in crate::gpui_shell::workspace) fn render_diff_overlay(
         &mut self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Option<gpui::AnyElement> {
         if self.vcs_list.diff_overlay.target.is_none() {
             return None;
@@ -341,7 +341,7 @@ impl NebulaWorkspace {
         }
     }
 
-    fn render_overlay_body(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_overlay_body(&mut self, cx: &mut Context<'_, Self>) -> gpui::AnyElement {
         let theme = cx.theme();
         let language = crate::gpui_shell::config::ui_language(cx);
         let status = self.vcs_list.diff_overlay.target.as_ref().map(|t| t.status);
@@ -519,7 +519,7 @@ impl NebulaWorkspace {
                     let tail = truncated_tail(language, loaded.truncated);
                     self.render_scrolled_overlay_body(tail, cx).into_any_element()
                 },
-                Phase::Raw { lines, truncated } => {
+                Phase::Raw { truncated, .. } => {
                     let tail = truncated_tail(language, *truncated);
                     self.render_scrolled_overlay_body(tail, cx).into_any_element()
                 },
@@ -531,7 +531,7 @@ impl NebulaWorkspace {
     fn render_scrolled_overlay_body(
         &self,
         tail: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> gpui::Div {
         let scroll = self.vcs_list.diff_overlay.scroll.clone();
         let owner = cx.entity().downgrade();
@@ -590,7 +590,7 @@ impl NebulaWorkspace {
 
     /// 虚拟列表行：Loaded 按 mode 分派（split → 配对行，unified → 行模型），
     /// 越界槽位（模式切换后计数差异的残留）画空行；Raw → 等宽原文。
-    fn render_overlay_row(&mut self, index: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_overlay_row(&mut self, index: usize, cx: &mut Context<'_, Self>) -> gpui::AnyElement {
         let theme = cx.theme();
         let mode = self.vcs_list.diff_overlay.mode;
         let (row, pair, raw) = match &self.vcs_list.diff_overlay.phase {

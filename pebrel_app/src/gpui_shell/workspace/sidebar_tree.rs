@@ -86,7 +86,7 @@ impl NebulaWorkspace {
     pub(super) fn render_sidebar_tree(
         &self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let row_pitch = self.tab_row_pitch();
         let theme = cx.theme();
@@ -686,7 +686,7 @@ impl NebulaWorkspace {
         row_w: f32,
         count: usize,
         collapsed: bool,
-        cx: &Context<Self>,
+        cx: &Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -845,7 +845,7 @@ impl NebulaWorkspace {
         row_w: f32,
         count: usize,
         collapsed: bool,
-        cx: &Context<Self>,
+        cx: &Context<'_, Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -933,7 +933,7 @@ impl NebulaWorkspace {
 
     /// 与旧壳 `nebula_tabs_section_open` 同义：点标题整行折叠/展开。
     /// 折叠即时生效（与项目组折叠一致）——行数变化后就地钳制滚动窗口。
-    fn toggle_tree_tabs_section(&mut self, cx: &mut Context<Self>) {
+    fn toggle_tree_tabs_section(&mut self, cx: &mut Context<'_, Self>) {
         self.tabs_section_collapsed = !self.tabs_section_collapsed;
         // 行移位，菜单锚定的那一行不在原处了。
         self.tab_menu = None;

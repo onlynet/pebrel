@@ -1330,7 +1330,7 @@ impl TerminalView {
     /// TitleChanged），分组、抽屉、Git 面板一齐跟随——所有消费方只认这一
     /// 份 pane 身份。只接受宿主可见目录；兜底源读的是真实进程 cwd，防御性
     /// 再验一次，坏值不进身份。
-    pub fn adopt_process_cwd(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub fn adopt_process_cwd(&mut self, path: &str, cx: &mut Context<'_, Self>) {
         let path = path.trim();
         if path.is_empty()
             || path == self.cwd

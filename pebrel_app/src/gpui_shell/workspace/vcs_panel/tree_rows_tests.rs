@@ -249,7 +249,7 @@ mod interaction {
 
     struct DirListProbe(Entity<NebulaWorkspace>);
     impl Render for DirListProbe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
             div()
                 .w(px(320.0))
                 .h(px(300.0))

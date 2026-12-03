@@ -561,7 +561,7 @@ impl NebulaWorkspace {
     pub(super) fn wrap_tabs_scroll_list(
         &self,
         items: impl IntoIterator<Item = gpui::AnyElement>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> gpui::AnyElement {
         let bar = self.legacy_tabs_overlay_bar();
         let dragging = self.tabs_scroll_grab.is_some();
@@ -646,7 +646,11 @@ impl NebulaWorkspace {
 
     /// 经典列表的视口探针（main 版）：卷帘折叠期间冻结视口高度，防止把
     /// 裁剪高度写回 `tabs_viewport_h` 锁死滚动窗口。
-    fn legacy_remember_tabs_list_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    fn legacy_remember_tabs_list_bounds(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let h = f32::from(bounds.size.height);
         let w = f32::from(bounds.size.width);
         let origin = bounds.origin;

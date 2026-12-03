@@ -1139,7 +1139,7 @@ impl NebulaWorkspace {
     fn render_sidebar_dispatch(
         &self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> gpui::AnyElement {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
             self.render_sidebar_tree(window, cx).into_any_element()
