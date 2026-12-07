@@ -9,7 +9,7 @@ use super::*;
 /// 与 `tabs` **同下标**。长度必须一致，所以增删移三种结构性改动只允许走
 /// `insert_tab_at` / `remove_tab_at` / `move_tab` / `reorder_tabs`——别处直接 `self.tabs.push`
 /// 会让色条和名字错位到邻居身上。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct TabMeta {
     pub(super) runtime_id: crate::runtime_api::tabs::TabId,
     /// 用户重命名过的标签名；`None` = 跟着任务、目录或文件名自动走。
@@ -29,19 +29,6 @@ pub(super) struct TabMeta {
     pub(super) sidebar_created: Option<std::time::Instant>,
     pub(super) sidebar_selected: Option<std::time::Instant>,
     pub(super) sidebar_divider: bool,
-}
-
-impl Default for TabMeta {
-    fn default() -> Self {
-        Self {
-            runtime_id: Default::default(),
-            custom_name: None,
-            color: None,
-            shell_tag: None,
-            launch: None,
-            has_bell: false,
-        }
-    }
 }
 
 /// 两种 tab 布局共用的只读展示数据。状态与动作仍由 `NebulaWorkspace`

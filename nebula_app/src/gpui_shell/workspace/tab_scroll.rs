@@ -637,8 +637,8 @@ impl NebulaWorkspace {
             .into_any_element()
     }
 
-    /// 经典列表的视口探针（main 版）：卷帘折叠期间冻结视口高度，防止把
-    /// 裁剪高度写回 `tabs_viewport_h` 锁死滚动窗口。
+    /// 经典列表的视口探针（main 版）：分区折叠期间不把裁剪高度写回
+    /// `tabs_viewport_h`，防止滚动窗口被锁死。
     fn legacy_remember_tabs_list_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         let h = f32::from(bounds.size.height);
         let w = f32::from(bounds.size.width);
@@ -649,12 +649,10 @@ impl NebulaWorkspace {
         if !height_changed && !width_changed {
             return;
         }
-        // 折叠中/已折叠：裁剪高度不是 `tabs_avail`。写回去会让
+        // 已折叠：裁剪高度不是 `tabs_avail`。写回去会让
         // `visible_count` 按 20–40px 算出 0/1 行，展开后整列锁死。
-        if !self.tabs_section_collapsed
-            && !self.tabs_fold_frozen
-            && h >= tab_row_height(self.density)
-        {
+        // （卷帘折叠动画状态 `tabs_fold_*` 已随上游 v2.6.6 退场。）
+        if !self.tabs_section_collapsed && h >= tab_row_height(self.density) {
             self.tabs_viewport_h = h;
         }
         self.tabs_list_width = w;

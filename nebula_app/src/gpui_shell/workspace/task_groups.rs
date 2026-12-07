@@ -57,6 +57,14 @@ const GROUP_BRANCH_ICON_SIZE: f32 = 12.0;
 
 /// 分组条目（第一行标题 + 最多两行副行摘要）的行高派生输入：密度决定
 /// 第一行带，界面字号决定副行行高（大字号下不被固定带裁掉）。
+/// 侧栏文字档位与动作钮尺寸。上游 v2.6.6 的经典列表改用 `label_px` /
+/// `11px × ui_scale` 并删掉了这组常量；分组树、组头与最近任务沿用 v2.4.0
+/// 时代的原档位，故在分支自有文件里保留原值。
+pub(super) const SIDEBAR_TITLE_SCALE: f32 = 0.82;
+pub(super) const SIDEBAR_TAG_SCALE: f32 = 0.80;
+pub(super) const SIDEBAR_MENU_W: f32 = 20.0;
+pub(super) const SIDEBAR_PLUS_SIZE: f32 = 20.0;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RowMetrics {
     density: DensityName,
@@ -839,6 +847,9 @@ impl NebulaWorkspace {
         let label_px = settings.map(|settings| settings.ui_font_size_px).unwrap_or(15.0);
         let chrome_family = theme.mono_font_family.clone();
         let language = crate::gpui_shell::config::ui_language(cx);
+        // 量宽用的 `WindowTextSystem`（同 `sidebar_tree.rs`：上游 v2.6.6 起侧栏
+        // 只收 `cx`），每个组头 build 只建一份。
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
         let tooltip = if collapsed {
             language.text(crate::i18n::Message::SidebarExpandGroup)
         } else {
@@ -964,7 +975,7 @@ impl NebulaWorkspace {
             // 继承的是 Root 主题字体。
             .when_some(branch.as_ref(), |row, branch| {
                 let branch_truncated = tab_presentation::text_line_width(
-                    cx.text_system(),
+                    &text_system,
                     branch,
                     gpui::font(theme.font_family.clone()),
                     px(label_px * SIDEBAR_TAG_SCALE),

@@ -15,7 +15,7 @@
 //! 照发（见 view.rs 的 10-10 兜底注释），cwd 仍在走。已上报的根必须过
 //! [`git_root_covers`] 一致性校验：cwd 移出该根即视为陈旧，回落到 cwd 语义。
 
-use super::task_groups::TabGroupInfo;
+use super::task_groups::{SIDEBAR_TAG_SCALE, SIDEBAR_TITLE_SCALE, TabGroupInfo};
 use super::*;
 use std::time::Instant;
 

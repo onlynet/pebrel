@@ -6,7 +6,10 @@
 //! 仅有的分支差异（追加 impl 块 + 两处内部调用点改走分派）。
 
 use super::sidebar::sidebar_new_tab_control;
-use super::task_groups::SidebarRow;
+use super::tab_presentation::TabIcon;
+use super::task_groups::{
+    SIDEBAR_MENU_W, SIDEBAR_PLUS_SIZE, SIDEBAR_TAG_SCALE, SIDEBAR_TITLE_SCALE, SidebarRow,
+};
 use super::*;
 use crate::i18n::Message;
 
@@ -119,7 +122,9 @@ impl NebulaWorkspace {
         let tab_close_visible = settings.map(|settings| settings.tab_close_visible).unwrap_or(true);
         let chrome_family = theme.font_family.clone();
         let metadata_family = theme.mono_font_family.clone();
-        let symbol_family: SharedString = crate::font_install::REQUIRED_FONT_FAMILY.into();
+        // 上游 v2.6.6 起侧栏只收 `cx`，量宽用的 `WindowTextSystem` 改由应用
+        // 级文本系统包一层（同 `typography.rs` 的无窗口路径），每次 build 只建一份。
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
         // 界面字号独立于终端缩放。
         let label_px = settings.map(|settings| settings.ui_font_size_px).unwrap_or(15.0);
         // 分组条目行高与副行带：行高由密度+界面字号派生（两行副行槽固定
@@ -213,11 +218,8 @@ impl NebulaWorkspace {
                     title: _,
                     headline,
                     tooltip,
-                    is_settings,
+                    icon,
                     activity,
-                    logo_image,
-                    logo_pending,
-                    program_glyph,
                     shell_tag,
                     color: tab_color,
                     renaming,
@@ -226,7 +228,6 @@ impl NebulaWorkspace {
                     is_agent_session,
                 } = self.tab_presentation(ix, cx, dark);
                 let hover_group: SharedString = format!("sidebar-tab-hover-{ix}").into();
-                let has_program_glyph = program_glyph.is_some();
                 // 状态徽章只属于 AI 会话：普通终端的常规状态（转圈/完成/
                 // 等输入等）一律不画，只有 pane 级故障（SSH 断连/进程没了，
                 // ✕ Stopped）例外——挂掉的连接不能看不见。被滤成 `Idle` 的
@@ -238,7 +239,7 @@ impl NebulaWorkspace {
                 let status_label = activity_status_label(activity, &language);
                 let status_width = match status_label {
                     Some(label) => Self::status_slot_width(
-                        cx.text_system(),
+                        &text_system,
                         Some(&SharedString::from(label)),
                         &chrome_family,
                         label_px * SIDEBAR_TAG_SCALE,
@@ -246,7 +247,7 @@ impl NebulaWorkspace {
                         row_w * 0.45,
                     ) + TAB_LABEL_ICON_W + 4.0,
                     None => Self::status_slot_width(
-                        cx.text_system(),
+                        &text_system,
                         shell_tag.as_ref(),
                         &metadata_family,
                         label_px * SIDEBAR_TAG_SCALE,
@@ -458,63 +459,46 @@ impl NebulaWorkspace {
                     )
                 })
                 // 权限属于整个会话，先于程序身份呈现；**agent 会话期让位**
-                // ——行首只留 agent 品牌图标（用户 10-10 裁定）。品牌存在 =
-                // `logo_image` 已就位或仍在 `logo_pending` 装载中。
-                .when(local_administrator && logo_image.is_none() && !logo_pending, |row| {
+                // ——行首只留 agent 品牌图标（用户 10-10 裁定）。品牌身份 =
+                // `tab_presentation` 给出的 `TabIcon::Agent`。
+                .when(local_administrator && !matches!(icon, TabIcon::Agent(_)), |row| {
                     row.child(tab_presentation::administrator_badge(
                         format!("sidebar-admin-{ix}").into(),
                         cx,
                     ))
                 })
                 // 行首图标的优先级：**先身份、后形态**。AI 品牌图 / 程序字位
-                // 表达「这个 tab 里在跑什么」，它必须跟随聚焦 pane；2×2
-                // 分屏标记只在没有身份可显示时补位。
+                // 表达「这个 tab 里在跑什么」，它必须跟随聚焦 pane；分屏缩略图
+                // 只在没有身份可显示时补位。
                 // 反过来（分屏就一律画 grid）会让 claude 分屏之后标签上再也
                 // 看不出跑着 claude——用户 08-23 报的「侧边 tab 不跟随激活
                 // tab 变化」就是这个。数量由尾部胶囊表达，不必和图标抢槽位。
-                .when(is_settings, |row| {
-                    row.child(
-                        div().w(px(TAB_LABEL_ICON_W)).flex_shrink_0().flex().justify_center().child(
-                            Icon::new(IconName::Settings)
-                                .small()
-                                .text_color(if active { active_fg } else { muted }),
-                        ),
-                    )
-                })
-                .when_some(logo_image.clone(), |row, image| {
-                    row.child(
-                        div().w(px(TAB_LABEL_ICON_W)).flex_shrink_0().flex().items_center().justify_center().child(
-                            img(image).size(px(TAB_LABEL_ICON_SIZE)).object_fit(ObjectFit::Contain),
-                        ),
-                    )
-                })
-                .when_some(program_glyph, |row, glyph| {
-                    row.child(
+                // 身份槽本身走上游 `TabIcon::leading_slot`（品牌图 / 程序字位 /
+                // shell 贴图 / 主机图标共用一份呈现）；`Shell` 与终端占位
+                // 图标视为「无身份」。
+                .child(
+                    if pane_count > 1
+                        && matches!(icon, TabIcon::Shell(_) | TabIcon::Symbol(_))
+                    {
                         div()
-                            .w(px(if logo_pending { TAB_LABEL_ICON_SIZE } else { TAB_LABEL_ICON_W }))
+                            .w(px(TAB_LABEL_ICON_W))
                             .flex_shrink_0()
-                            .font_family(symbol_family.clone())
-                            .text_size(px(label_px))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(if active { active_fg } else { muted })
-                            .child(glyph),
-                    )
-                })
-                .when(
-                    pane_count > 1 && !is_settings && logo_image.is_none() && !has_program_glyph,
-                    |row| {
-                        row.child(
-                            div()
-                                .w(px(TAB_LABEL_ICON_W))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(pane_header::split_glyph(
-                                    label_px * 0.78,
-                                    if active { active_fg } else { muted },
-                                )),
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(pane_header::split_layout_icon(
+                                &self.tabs[ix],
+                                label_px,
+                                if active { active_fg } else { muted },
+                            ))
+                            .into_any_element()
+                    } else {
+                        icon.leading_slot(
+                            format!("sidebar-tab-icon-{ix}").into(),
+                            if active { active_fg } else { muted },
+                            (!active).then(|| (hover_group.clone(), active_fg)),
                         )
+                        .into_any_element()
                     },
                 )
                 // GPUI truncates the actual shaped title within its flex column.
@@ -689,10 +673,9 @@ impl NebulaWorkspace {
             // 「最近任务」折叠时不进滚动列表：分区头钉在滚动区底部
             // （列表 flex_1 把它压到底）。
             .when_some(recent_pinned, |sidebar, header| sidebar.child(header));
+        // 帧回调由行内 `Self::spinner` 的画布在 paint 时自行武装（上游同一
+        // 架构），build 侧只登记「有转圈在跑」。
         self.spinner_visible.set(items_running.get());
-        if items_running.get() {
-            self.arm_activity_spinner_frame(window, cx);
-        }
         sidebar
     }
 

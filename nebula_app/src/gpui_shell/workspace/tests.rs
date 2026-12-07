@@ -596,6 +596,16 @@ fn copying_cwd_accepts_reported_guest_paths_without_host_filesystem_access() {
     assert!(NebulaWorkspace::palette_action_available(&PaletteAction::NewTab, false, false));
 }
 
+fn palette_ssh_hosts(hosts: &[(&str, &str)]) -> crate::gpui_shell::ssh_hosts::SshHostLists {
+    let mut lists = crate::gpui_shell::ssh_hosts::SshHostLists::default();
+    for (host, label) in hosts {
+        let mut profile = lists.profiles.for_destination(host);
+        profile.label = Some((*label).to_owned());
+        lists.profiles.upsert(profile);
+    }
+    lists
+}
+
 /// 新建终端弹窗：默认 shell 必须占首行，因为「开弹窗 → 回车」是旧壳
 /// 点 "+" 后最常走的一条路，它必须等于「开一个默认终端」。
 #[test]
@@ -615,7 +625,7 @@ fn shell_palette_puts_the_default_shell_first() {
     let rows = shell_palette_rows(
         shells.clone(),
         Vec::new(),
-        [("box.example".to_owned(), String::new())],
+        &palette_ssh_hosts(&[("box.example", "")]),
         "nu",
         language,
     );
@@ -656,10 +666,7 @@ fn shell_palette_ssh_rows_show_the_configured_host_name() {
     let rows = shell_palette_rows(
         Vec::new(),
         Vec::new(),
-        [
-            ("root@box.example".to_owned(), "生产机".to_owned()),
-            ("plain.example".to_owned(), String::new()),
-        ],
+        &palette_ssh_hosts(&[("root@box.example", "生产机"), ("plain.example", "")]),
         "cmd",
         crate::display::UiLanguage::ZhCn,
     );
@@ -698,7 +705,7 @@ fn shell_palette_includes_imported_terminal_profiles() {
     let rows = shell_palette_rows(
         Vec::new(),
         vec![profile],
-        None::<(String, String)>,
+        &Default::default(),
         &id,
         crate::display::UiLanguage::ZhCn,
     );

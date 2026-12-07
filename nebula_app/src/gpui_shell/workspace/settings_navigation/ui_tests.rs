@@ -988,11 +988,9 @@ fn ai_agent_sidebar_toggle_switches_renderers(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-group-name-workspace").is_none(), "no group header");
     // 组头 on_click 在测试环境有已知命中问题（见上方滚轮测试的注释）。
     // 上游 `toggle_tabs_section` 是 sidebar 模块私有，这里直接复刻其状态
-    // 翻转（`tab_menu` 清位与冻结定时器对断言无影响——250ms 定时器挂在
-    // 虚拟时钟上本就不会自动到期，不置 frozen 即等价于动画结束后的落点）。
+    // 翻转（卷帘折叠动画状态 `tabs_fold_*` 已随上游 v2.6.6 退场，翻转即落点）。
     workspace.update(&mut cx, |workspace, cx| {
         workspace.tabs_section_collapsed = !workspace.tabs_section_collapsed;
-        workspace.tabs_fold_armed = true;
         cx.notify();
     });
     redraw(&mut cx);
