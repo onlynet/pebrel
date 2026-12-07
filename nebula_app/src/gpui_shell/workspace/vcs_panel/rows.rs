@@ -498,9 +498,19 @@ impl NebulaWorkspace {
                                     diff_overlay::fetch::Site::Remote { destination, root }
                                 })
                             } else {
-                                click_root
-                                    .clone()
-                                    .map(|root| diff_overlay::fetch::Site::Local { root })
+                                // WSL 来宾快照（`read_git_wsl` 在来宾里抓的）必须进同一
+                                // 个来宾取数：宿主 git 够不到 `/home/…`，拿来宾 POSIX 串当
+                                // 宿主 current_dir 会在 spawn 就失败。判据与快照来源同源
+                                // （`side_panel.git_location` 读 followed_wsl）。
+                                match this.side_panel.git_location() {
+                                    Some(crate::display::side_panel::GitLocation::Wsl {
+                                        distro,
+                                        root,
+                                    }) => Some(diff_overlay::fetch::Site::Wsl { distro, root }),
+                                    _ => click_root
+                                        .clone()
+                                        .map(|root| diff_overlay::fetch::Site::Local { root }),
+                                }
                             };
                             if let Some(site) = site {
                                 this.open_diff_overlay(

@@ -1,7 +1,7 @@
-//! diff 取数：本地走后台线程，远端走 SSH exec 通道（remote_call 桥回 GPUI
-//! 执行器，与远端 Git 面板同一模式）。命令语义与 runtime_api::git 的 diff
-//! 对齐（--no-ext-diff --no-textconv --no-color），但独立实现——上游文件
-//! 不动（防合并冲突，设计文档 §3）。
+//! diff 取数：本地与 WSL 来宾走后台线程（来宾经 `wsl.exe --exec` 进发行版），
+//! 远端走 SSH exec 通道（remote_call 桥回 GPUI 执行器，与远端 Git 面板同一
+//! 模式）。命令语义与 runtime_api::git 的 diff 对齐（--no-ext-diff --no-textconv
+//! --no-color），但独立实现——上游文件不动（防合并冲突，设计文档 §3）。
 use super::*;
 use crate::ai_hook::remote::quote;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ pub(super) const DISPLAY_LINES: usize = 2000;
 #[derive(Clone, PartialEq, Debug)]
 pub(in crate::gpui_shell::workspace) enum Site {
     Local { root: PathBuf },
+    Wsl { distro: String, root: String },
     Remote { destination: String, root: String },
 }
 
@@ -138,8 +139,12 @@ fn diff_args(semantics: Semantics, path: &str) -> Vec<String> {
 
 /// 本地阻塞取数（跑在 background_spawn 上）。镜像 read_git 的命令构造：
 /// safe.directory 一次调用限定 + --no-optional-locks；错误经 run_git 记日志，
-/// 调用方拿到统一 Err。
+/// 调用方拿到统一 Err。WSL 来宾站点转交 [`wsl_blocking`]——同是宿主上的阻塞
+/// 子进程，只是进发行版执行。
 pub(super) fn local_blocking(site: &Site, path: &str, semantics: Semantics) -> Result<Fetched, ()> {
+    if let Site::Wsl { .. } = site {
+        return wsl_blocking(site, path, semantics);
+    }
     let Site::Local { root } = site else { return Err(()) };
     if semantics == Semantics::Untracked {
         return read_untracked(&root.join(path));
@@ -153,6 +158,62 @@ pub(super) fn local_blocking(site: &Site, path: &str, semantics: Semantics) -> R
     let text = crate::display::side_panel::run_git(cmd, &arg_refs, &location, Some(DIFF_BUDGET))
         .ok_or(())?;
     Ok(parse_diff_text(&text))
+}
+
+/// WSL 来宾命令拼装（`wsl.exe -d <distro> --exec` 之后的参数）：与快照
+/// `read_git_wsl`、合并编辑器 `git_command` 同一形态——`git -C <来宾 cwd>`，
+/// 参数逐个独立送达、不经 shell，路径与 porcelain v2 的 cwd 相对路径同一
+/// 基准。未跟踪文件与远端同款 `head -c` 直读，根与路径拼成绝对来宾路径。
+pub(super) fn wsl_args(site: &Site, path: &str, semantics: Semantics) -> Vec<String> {
+    let Site::Wsl { root, .. } = site else { unreachable!("wsl_args on a non-guest site") };
+    if semantics == Semantics::Untracked {
+        return vec![
+            "head".into(),
+            "-c".into(),
+            UNTRACKED_BYTES.to_string(),
+            "--".into(),
+            format!("{root}/{path}"),
+        ];
+    }
+    let mut args =
+        vec!["git".to_owned(), "-C".to_owned(), root.clone(), "--no-optional-locks".to_owned()];
+    args.extend(diff_args(semantics, path));
+    args
+}
+
+/// WSL 来宾阻塞取数（跑在 background_spawn 上）：命令见 [`wsl_args`]，进程
+/// 往返经 [`wsl_capture`]。`head -c` 已按 [`UNTRACKED_BYTES`] 截断，输出顶到
+/// 上限即按「可能还有更多」保守标记（远端同款）。
+///
+/// 为什么必须有这个站点：WSL 来宾快照由 `read_git_wsl` 在来宾里抓取，取数
+/// 也得进同一个来宾——宿主 git 够不到 `/home/…`（UNC 依赖 9P，见
+/// `shell_detect::wsl_unc_cwd`），拿来宾 POSIX 串当宿主 `current_dir` 会在
+/// spawn 就失败。
+pub(super) fn wsl_blocking(site: &Site, path: &str, semantics: Semantics) -> Result<Fetched, ()> {
+    let Site::Wsl { distro, root } = site else { return Err(()) };
+    let args = wsl_args(site, path, semantics);
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let stdout = wsl_capture(distro, &arg_refs, &format!("{distro}:{root}")).ok_or(())?;
+    if semantics == Semantics::Untracked {
+        return Ok(untracked_from_capped(&stdout));
+    }
+    Ok(parse_diff_text(&stdout))
+}
+
+/// 来宾命令的 stdout 捕获：`wsl_exec_command` + `run_git`（隐藏控制台窗口、
+/// DIFF_BUDGET 预算、失败日志）。测试环境不发起 `wsl.exe`——发行版有无、是否
+/// 已启动都随机器而异——返回 `None`，调用方按「来宾不可用」收 Err，与
+/// [`remote_exec`] 的测试合同一致。
+#[cfg(not(test))]
+fn wsl_capture(distro: &str, args: &[&str], location: &str) -> Option<String> {
+    let mut cmd = crate::shell_detect::wsl_exec_command(distro, None);
+    cmd.args(args);
+    crate::display::side_panel::run_git(cmd, args, location, Some(DIFF_BUDGET))
+}
+
+#[cfg(test)]
+fn wsl_capture(_distro: &str, _args: &[&str], _location: &str) -> Option<String> {
+    None
 }
 
 /// unified 文本 → Fetched：先识别 git 的二进制行，再走 Patch 解析；解析
@@ -215,6 +276,14 @@ fn untracked_from_lossy(text: &str, full_len: usize) -> Fetched {
     Fetched::Untracked { lines, truncated }
 }
 
+/// `head -c` 已按字节上限截断的全文（远端/WSL 同款）：真实长度不可知，输出
+/// 顶到上限时按「可能还有更多」保守标记（恰好等于上限的文件会多一个截断
+/// 提示，无害）。
+fn untracked_from_capped(text: &str) -> Fetched {
+    let full_len = if text.len() >= UNTRACKED_BYTES { UNTRACKED_BYTES + 1 } else { text.len() };
+    untracked_from_lossy(text, full_len)
+}
+
 /// 发起一次 diff 获取（本地后台线程 / 远端 SSH 通道）。generation 作废
 /// 合同在 apply 端。
 pub(super) fn spawn(
@@ -226,7 +295,7 @@ pub(super) fn spawn(
     let path = target.path.clone();
     let semantics = target.semantics;
     match site {
-        Site::Local { .. } => {
+        Site::Local { .. } | Site::Wsl { .. } => {
             cx.spawn(async move |this, cx| {
                 let fetched = cx
                     .background_spawn(async move { local_blocking(&site, &path, semantics) })
@@ -246,15 +315,7 @@ pub(super) fn spawn(
                     // 网络 runtime 起不来：与远端 Git 面板同款「连接不可用」。
                     None => Err(()),
                     Some(Ok(stdout)) => Ok(if semantics == Semantics::Untracked {
-                        // head -c 已按 UNTRACKED_BYTES 截断：输出顶到上限即按
-                        // 「还有更多」保守标记（恰好等于上限的文件会多一个
-                        // 截断提示，无害）。
-                        let full_len = if stdout.len() >= UNTRACKED_BYTES {
-                            UNTRACKED_BYTES + 1
-                        } else {
-                            stdout.len()
-                        };
-                        untracked_from_lossy(&stdout, full_len)
+                        untracked_from_capped(&stdout)
                     } else {
                         parse_diff_text(&stdout)
                     }),

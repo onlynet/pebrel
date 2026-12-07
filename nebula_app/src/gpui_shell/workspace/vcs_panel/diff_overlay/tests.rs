@@ -1096,3 +1096,62 @@ fn overflowed_diff_body_renders_a_scrollbar(cx: &mut TestAppContext) {
         },
     );
 }
+
+/// WSL 来宾快照（`read_git_wsl` 在来宾里抓的）的文件行走 Site::Wsl：宿主读
+/// 不到 `/home/…`，diff 取数必须进同一个来宾，而不是拿来宾 POSIX 串当宿主
+/// `current_dir`（spawn 即失败）。测试环境不发起 `wsl.exe`（发行版有无随
+/// 机器而异），按「来宾不可用」收 Err：Loading 必须被 Error 取代。修前这个
+/// 点击解析出 Site::Local——本测试是该回归的钉子。
+#[gpui::test]
+fn wsl_snapshot_file_rows_resolve_to_the_guest_site(cx: &mut TestAppContext) {
+    let info = || GitInfo {
+        vcs: VcsKind::Git,
+        unstaged: vec![('M', "src/a.rs".into())],
+        ..GitInfo::default()
+    };
+    workspace_with_changes(cx, info(), |owner, probe, _root, cx| {
+        cx.update(|_, cx| {
+            owner.update(cx, |ws, _| {
+                // 生产由 sync_side_panel_to_active（聚焦 WSL pane）写入 followed_wsl，
+                // 快照工人随后落 GitInfo；工人会真的起 wsl.exe，测试只能直接注入。
+                ws.side_panel.test_follow_wsl(
+                    crate::shell_detect::WslCwd {
+                        distro: "debian".into(),
+                        guest: "/home/u/proj".into(),
+                    },
+                    info(),
+                );
+                ws.vcs_list.sync(
+                    Some(Arc::new(info())),
+                    GitPanelView::Changes,
+                    Some(PathBuf::from("/home/u/proj")),
+                    false,
+                );
+            });
+        });
+        let redraw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                probe.update(cx, |_, cx| cx.notify());
+                let _ = window.draw(cx);
+            });
+        };
+        redraw(cx);
+        let row = cx.debug_bounds("git-tree-row-changes-0-src/a.rs").expect("file row rendered");
+        cx.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(row.center(), MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            owner.read_with(cx, |ws, _| ws.vcs_list.diff_overlay.is_open()),
+            "a WSL guest file row must open the overlay"
+        );
+        assert_eq!(
+            owner.read_with(cx, |ws, _| ws.vcs_list.diff_overlay.overlay_target_site()),
+            Some(fetch::Site::Wsl { distro: "debian".into(), root: "/home/u/proj".into() }),
+            "a WSL guest snapshot must fetch inside the guest, not on the host"
+        );
+        assert!(
+            owner.read_with(cx, |ws, _| ws.vcs_list.diff_overlay.overlay_phase_is_error()),
+            "an unavailable guest fetch must land in the error phase, not stay loading"
+        );
+    });
+}

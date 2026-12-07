@@ -754,7 +754,11 @@ impl NebulaWorkspace {
             };
         };
         self.animate_sidebar_width(
-            div().h_full().flex_shrink_0().overflow_hidden().child(self.render_sidebar_dispatch(cx)),
+            div()
+                .h_full()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(self.render_sidebar_dispatch(cx)),
             "sidebar-fold",
             widths,
             |slot, width| slot.w(px(width)),

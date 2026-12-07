@@ -173,23 +173,14 @@ impl NebulaWorkspace {
                 SidebarRow::TabsSectionHeader { count, collapsed } => self
                     .render_tabs_section_header(row_w, *count, *collapsed, cx)
                     .into_any_element(),
-                SidebarRow::SshSectionHeader { count, collapsed } => self
-                    .render_ssh_section_header(row_w, *count, *collapsed, cx)
-                    .into_any_element(),
+                SidebarRow::SshSectionHeader { count, collapsed } => {
+                    self.render_ssh_section_header(row_w, *count, *collapsed, cx).into_any_element()
+                },
                 SidebarRow::HostHeader { key, name, tabs, collapsed } => self
                     .render_ssh_host_header(row_w, row_ix, key, name, *tabs, *collapsed, cx)
                     .into_any_element(),
                 SidebarRow::GroupHeader { key, name, branch, tabs, collapsed } => self
-                    .render_group_header(
-                        row_w,
-                        row_ix,
-                        key,
-                        name,
-                        branch,
-                        *tabs,
-                        *collapsed,
-                        cx,
-                    )
+                    .render_group_header(row_w, row_ix, key, name, branch, *tabs, *collapsed, cx)
                     .into_any_element(),
                 SidebarRow::RecentSectionHeader { count, collapsed } => self
                     .render_recent_section_header(row_w, *count, *collapsed, cx)
@@ -205,166 +196,170 @@ impl NebulaWorkspace {
                         cx,
                     )
                     .into_any_element(),
-                SidebarRow::RecentSession(session) => self
-                    .render_recent_session_row(row_ix, row_w, session, cx)
-                    .into_any_element(),
-                SidebarRow::RecentStatus { scanning } => self
-                    .render_recent_status_row(row_w, *scanning, cx)
-                    .into_any_element(),
+                SidebarRow::RecentSession(session) => {
+                    self.render_recent_session_row(row_ix, row_w, session, cx).into_any_element()
+                },
+                SidebarRow::RecentStatus { scanning } => {
+                    self.render_recent_status_row(row_w, *scanning, cx).into_any_element()
+                },
                 SidebarRow::Tab { ix } => {
-                let ix = *ix;
-                let active = ix == self.active;
-                let TabPresentation {
-                    title: _,
-                    headline,
-                    tooltip,
-                    icon,
-                    activity,
-                    shell_tag,
-                    color: tab_color,
-                    renaming,
-                    pane_count,
-                    local_administrator,
-                    is_agent_session,
-                } = self.tab_presentation(ix, cx, dark);
-                let hover_group: SharedString = format!("sidebar-tab-hover-{ix}").into();
-                // 状态徽章只属于 AI 会话：普通终端的常规状态（转圈/完成/
-                // 等输入等）一律不画，只有 pane 级故障（SSH 断连/进程没了，
-                // ✕ Stopped）例外——挂掉的连接不能看不见。被滤成 `Idle` 的
-                // tab 状态槽自然回落 shell 短标。
-                let activity = agent_scoped_activity(activity, is_agent_session);
-                // 状态槽宽度：文字徽章按「文字 + 图标 + 间隔」预留（UI 文字
-                // 走 chrome sans）；无文字时仍按 shell 短标测量（路径类短标
-                // 走 metadata 等宽）。两套互斥，Idle 不画文字。
-                let status_label = activity_status_label(activity, &language);
-                let status_width = match status_label {
-                    Some(label) => Self::status_slot_width(
-                        &text_system,
-                        Some(&SharedString::from(label)),
-                        &chrome_family,
-                        label_px * SIDEBAR_TAG_SCALE,
-                        TAB_STATUS_SLOT_W,
-                        row_w * 0.45,
-                    ) + TAB_LABEL_ICON_W + 4.0,
-                    None => Self::status_slot_width(
-                        &text_system,
-                        shell_tag.as_ref(),
-                        &metadata_family,
-                        label_px * SIDEBAR_TAG_SCALE,
-                        TAB_STATUS_SLOT_W,
-                        row_w * 0.45,
-                    ),
-                }
-                .min(row_w * 0.45);
-                let cross_window_drag = self.cross_window_drag_payload(ix, cx);
-                // 用户明确设置过的标签色：行左侧一条竖光条（上下各留 7、宽 2.5，
-                // 与旧壳 strip 同源）。默认标签不占这层视觉层级。
-                //
-                // 光条贴住行左缘，不沿用旧壳的左内缩 4：旧壳内容起点是 14px，这里
-                // 是 `px_2` = 0.5rem，rem 跟随界面字号（默认 14 → 7px，最小 10 →
-                // 5px）。内缩会让光条贴上图标；贴边时间隙就是内边距减光条宽，随
-                // 字号一起缩放。
-                let strip = tab_color.map(|color| gpui::Rgba {
-                    r: color.r as f32 / 255.0,
-                    g: color.g as f32 / 255.0,
-                    b: color.b as f32 / 255.0,
-                    a: 1.0,
-                });
-                // 副行「摘要 · 时刻」：任务标题与 tab 标签/tooltip 同一过滤
-                // （`reported_ai_task`，含 Braille spinner 前缀剥离），普通
-                // shell 无任务标题时回落「新会话」。
-                let (task_summary_row, spawned_at_row) = match self.tabs[ix].focused_view() {
-                    Some(view) => {
-                        let view = view.read(cx);
-                        (view.reported_ai_task().map(str::to_owned), Some(view.spawned_at()))
-                    },
-                    None => (None, None),
-                };
-                let subline: SharedString = task_groups::task_subline_label(
-                    task_summary_row.as_deref(),
-                    spawned_at_row,
-                    new_session,
-                )
-                .into();
-                let status_color = if active { active_fg } else { muted };
-                let resting_status: Option<gpui::AnyElement> = match activity {
-                    SidebarActivity::Running => {
-                        items_running.set(true);
-                        let (track, head) =
-                            crate::gpui_shell::theme::sidebar_spinner_colors(cx, active);
-                        Some(Self::spinner(self.spinner_phase, track, head, cx.weak_entity()).into_any_element())
-                    },
-                    SidebarActivity::Paused => Some(
-                        Icon::new(IconName::Pause)
-                            .xsmall()
-                            .text_color(theme.warning)
-                            .into_any_element(),
-                    ),
-                    // 回合完成、等下一条指令：旧壳蓝点语义——不转圈，留一个
-                    // 「有结果没看」的痕迹。
-                    SidebarActivity::Done => Some(
-                        div().size(px(6.0)).rounded_full().bg(theme.primary).into_any_element(),
-                    ),
-                    // 刚完成：先闪一个对勾做确认，`COMPLETION_FLASH` 之后沉降
-                    // 成上面那个圆点（同一件事的两个阶段，不是两种语义）。
-                    SidebarActivity::Completed => Some(
-                        Icon::new(IconName::Check)
-                            .xsmall()
-                            .text_color(theme.success)
-                            .into_any_element(),
-                    ),
-                    // 上一条命令非 0 退出：⚠ 三角就是给失败的，形状本身在所有
-                    // 终端/编辑器里都这么读。pane 级故障用下面的 ✕，两者不同。
-                    SidebarActivity::CommandFailed => Some(
-                        Icon::new(IconName::TriangleAlert)
-                            .xsmall()
-                            .text_color(theme.danger)
-                            .into_any_element(),
-                    ),
-                    // 停在 [y/n]/口令/Press ENTER 上：也要你动手，但这是常态，
-                    // 用 Attention 的警示形状去喊会把真正要紧的那个喊废。
-                    SidebarActivity::WaitingInput => Some(
-                        Self::waiting_hand(label_px, theme.primary)
-                            .into_any_element(),
-                    ),
-                    // 停在授权/提问上：同样是「有人在等你」，所以跟
-                    // `WaitingInput` 用同一个手掌——形状表达语义。差别走颜色轴：
-                    // 它会把整个回合卡住，值得 warning。⚠ 三角留给失败，拿它表
-                    // 示「问你一句」会跟所有终端/编辑器的既有读法冲突。
-                    SidebarActivity::Attention => Some(
-                        Self::waiting_hand(label_px, theme.warning)
-                            .into_any_element(),
-                    ),
-                    SidebarActivity::Failed => Some(
-                        Icon::new(IconName::CircleX)
-                            .xsmall()
-                            .text_color(theme.danger)
-                            .into_any_element(),
-                    ),
-                    SidebarActivity::Idle => shell_tag.map(|tag| {
-                        Self::shell_status_label(
-                            tag,
-                            metadata_family.clone(),
+                    let ix = *ix;
+                    let active = ix == self.active;
+                    let TabPresentation {
+                        title: _,
+                        headline,
+                        tooltip,
+                        icon,
+                        activity,
+                        shell_tag,
+                        color: tab_color,
+                        renaming,
+                        pane_count,
+                        local_administrator,
+                        is_agent_session,
+                    } = self.tab_presentation(ix, cx, dark);
+                    let hover_group: SharedString = format!("sidebar-tab-hover-{ix}").into();
+                    // 状态徽章只属于 AI 会话：普通终端的常规状态（转圈/完成/
+                    // 等输入等）一律不画，只有 pane 级故障（SSH 断连/进程没了，
+                    // ✕ Stopped）例外——挂掉的连接不能看不见。被滤成 `Idle` 的
+                    // tab 状态槽自然回落 shell 短标。
+                    let activity = agent_scoped_activity(activity, is_agent_session);
+                    // 状态槽宽度：文字徽章按「文字 + 图标 + 间隔」预留（UI 文字
+                    // 走 chrome sans）；无文字时仍按 shell 短标测量（路径类短标
+                    // 走 metadata 等宽）。两套互斥，Idle 不画文字。
+                    let status_label = activity_status_label(activity, &language);
+                    let status_width = match status_label {
+                        Some(label) => {
+                            Self::status_slot_width(
+                                &text_system,
+                                Some(&SharedString::from(label)),
+                                &chrome_family,
+                                label_px * SIDEBAR_TAG_SCALE,
+                                TAB_STATUS_SLOT_W,
+                                row_w * 0.45,
+                            ) + TAB_LABEL_ICON_W
+                                + 4.0
+                        },
+                        None => Self::status_slot_width(
+                            &text_system,
+                            shell_tag.as_ref(),
+                            &metadata_family,
                             label_px * SIDEBAR_TAG_SCALE,
-                            status_color,
-                        )
-                        .into_any_element()
-                    }),
-                };
-                // 三类行位移（旧壳 tab_drag_draw_y 的语义）：被拖行骑指针，
-                // 源与落点之间的行向反方向让一个槽位，其余不动。存储顺序在
-                // 拖拽期间不变，释放时一次性提交。
-                let (dragged, _shift) = match drag {
-                    Some((src, _, _)) if ix == src => (true, 0.0),
-                    Some((src, tgt, _)) if src < tgt && ix > src && ix <= tgt => {
-                        (false, -row_pitch)
-                    },
-                    Some((src, tgt, _)) if src > tgt && ix >= tgt && ix < src => {
-                        (false, row_pitch)
-                    },
-                    _ => (false, 0.0),
-                };
-                let row = h_flex()
+                            TAB_STATUS_SLOT_W,
+                            row_w * 0.45,
+                        ),
+                    }
+                    .min(row_w * 0.45);
+                    let cross_window_drag = self.cross_window_drag_payload(ix, cx);
+                    // 用户明确设置过的标签色：行左侧一条竖光条（上下各留 7、宽 2.5，
+                    // 与旧壳 strip 同源）。默认标签不占这层视觉层级。
+                    //
+                    // 光条贴住行左缘，不沿用旧壳的左内缩 4：旧壳内容起点是 14px，这里
+                    // 是 `px_2` = 0.5rem，rem 跟随界面字号（默认 14 → 7px，最小 10 →
+                    // 5px）。内缩会让光条贴上图标；贴边时间隙就是内边距减光条宽，随
+                    // 字号一起缩放。
+                    let strip = tab_color.map(|color| gpui::Rgba {
+                        r: color.r as f32 / 255.0,
+                        g: color.g as f32 / 255.0,
+                        b: color.b as f32 / 255.0,
+                        a: 1.0,
+                    });
+                    // 副行「摘要 · 时刻」：任务标题与 tab 标签/tooltip 同一过滤
+                    // （`reported_ai_task`，含 Braille spinner 前缀剥离），普通
+                    // shell 无任务标题时回落「新会话」。
+                    let (task_summary_row, spawned_at_row) = match self.tabs[ix].focused_view() {
+                        Some(view) => {
+                            let view = view.read(cx);
+                            (view.reported_ai_task().map(str::to_owned), Some(view.spawned_at()))
+                        },
+                        None => (None, None),
+                    };
+                    let subline: SharedString = task_groups::task_subline_label(
+                        task_summary_row.as_deref(),
+                        spawned_at_row,
+                        new_session,
+                    )
+                    .into();
+                    let status_color = if active { active_fg } else { muted };
+                    let resting_status: Option<gpui::AnyElement> = match activity {
+                        SidebarActivity::Running => {
+                            items_running.set(true);
+                            let (track, head) =
+                                crate::gpui_shell::theme::sidebar_spinner_colors(cx, active);
+                            Some(
+                                Self::spinner(self.spinner_phase, track, head, cx.weak_entity())
+                                    .into_any_element(),
+                            )
+                        },
+                        SidebarActivity::Paused => Some(
+                            Icon::new(IconName::Pause)
+                                .xsmall()
+                                .text_color(theme.warning)
+                                .into_any_element(),
+                        ),
+                        // 回合完成、等下一条指令：旧壳蓝点语义——不转圈，留一个
+                        // 「有结果没看」的痕迹。
+                        SidebarActivity::Done => Some(
+                            div().size(px(6.0)).rounded_full().bg(theme.primary).into_any_element(),
+                        ),
+                        // 刚完成：先闪一个对勾做确认，`COMPLETION_FLASH` 之后沉降
+                        // 成上面那个圆点（同一件事的两个阶段，不是两种语义）。
+                        SidebarActivity::Completed => Some(
+                            Icon::new(IconName::Check)
+                                .xsmall()
+                                .text_color(theme.success)
+                                .into_any_element(),
+                        ),
+                        // 上一条命令非 0 退出：⚠ 三角就是给失败的，形状本身在所有
+                        // 终端/编辑器里都这么读。pane 级故障用下面的 ✕，两者不同。
+                        SidebarActivity::CommandFailed => Some(
+                            Icon::new(IconName::TriangleAlert)
+                                .xsmall()
+                                .text_color(theme.danger)
+                                .into_any_element(),
+                        ),
+                        // 停在 [y/n]/口令/Press ENTER 上：也要你动手，但这是常态，
+                        // 用 Attention 的警示形状去喊会把真正要紧的那个喊废。
+                        SidebarActivity::WaitingInput => {
+                            Some(Self::waiting_hand(label_px, theme.primary).into_any_element())
+                        },
+                        // 停在授权/提问上：同样是「有人在等你」，所以跟
+                        // `WaitingInput` 用同一个手掌——形状表达语义。差别走颜色轴：
+                        // 它会把整个回合卡住，值得 warning。⚠ 三角留给失败，拿它表
+                        // 示「问你一句」会跟所有终端/编辑器的既有读法冲突。
+                        SidebarActivity::Attention => {
+                            Some(Self::waiting_hand(label_px, theme.warning).into_any_element())
+                        },
+                        SidebarActivity::Failed => Some(
+                            Icon::new(IconName::CircleX)
+                                .xsmall()
+                                .text_color(theme.danger)
+                                .into_any_element(),
+                        ),
+                        SidebarActivity::Idle => shell_tag.map(|tag| {
+                            Self::shell_status_label(
+                                tag,
+                                metadata_family.clone(),
+                                label_px * SIDEBAR_TAG_SCALE,
+                                status_color,
+                            )
+                            .into_any_element()
+                        }),
+                    };
+                    // 三类行位移（旧壳 tab_drag_draw_y 的语义）：被拖行骑指针，
+                    // 源与落点之间的行向反方向让一个槽位，其余不动。存储顺序在
+                    // 拖拽期间不变，释放时一次性提交。
+                    let (dragged, _shift) = match drag {
+                        Some((src, _, _)) if ix == src => (true, 0.0),
+                        Some((src, tgt, _)) if src < tgt && ix > src && ix <= tgt => {
+                            (false, -row_pitch)
+                        },
+                        Some((src, tgt, _)) if src > tgt && ix >= tgt && ix < src => {
+                            (false, row_pitch)
+                        },
+                        _ => (false, 0.0),
+                    };
+                    let row = h_flex()
                 .id(("sidebar-tab", ix))
                 .debug_selector(move || format!("sidebar-tab-{ix}"))
                 .when_some(tooltip, |row, text| row.tooltip(move |window, cx| {
@@ -642,8 +637,8 @@ impl NebulaWorkspace {
                         NebulaWorkspace::cross_window_drag_preview(payload, cx)
                     })
                 });
-                row.into_any_element()
-                }
+                    row.into_any_element()
+                },
             })
             .collect::<Vec<_>>();
 
