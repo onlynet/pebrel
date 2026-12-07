@@ -30,6 +30,30 @@
 - 命令面板复用旧壳动作目录，文件树复用旧壳 `SidePanel` 模型；GPUI 只负责
   展示和事件适配。当前目录的复制与系统文件管理器打开动作已接线，并按活动
   tab 是否具有本地目录复用旧壳的可用性规则。
+- 2026-12-07 分支回到上游 release 线（`feat/sidebar_tree_v266r`，合并目标
+  v2.6.6 = 64d12021）：上游 release 线（`release/auto-2.6.x`）是改名前的
+  `nebula_*` 树，与 main 分叉，设置页是 release 版实现；此前基于 main 的
+  `feat/sidebar_tree_v266` 原地封存为 tag `v2.6.6-main-fork`。
+  - 以 `v2.5.0-fork` 为基线合并 v2.6.6（21 个冲突文件），并重放 v261 线的功能
+    增量：WSL 来宾自有路径的分组探测与 diff 浮层取数、侧栏统一列表末行裁切、
+    来宾 pane「新建任务」继承身份与目录。main 独有的设置面背景（#1085）未带入。
+  - 恢复 v2.5.0-fork 时期被 v2.4.0 旧版整文件覆盖掉的上游代码：
+    `ssh_palette_rows` 重构（`shell_picker.rs` / `palette.rs` / `quick_jump.rs`）与
+    `SshProfiles::search_texts`。
+  - SSH：单飞门卫改挂 `connect_shell_serialized`（上游 `connect_shell` 绕过
+    `authenticated_route` 且延后发布进池）；快路径改为先占 shell 通道，遵守
+    release 线「单会话网关首个通道给用户 shell」的合同。
+  - 经典列表的 TABS 卷帘折叠已随上游移除，`tabs_section_collapsed` 只属于分组树。
+  - 验证（本机）：`cargo check --tests --locked` 与 `--features gpui-test-support`
+    测试构建 0 error；fmt 0 差异；platform cfg 456/459；
+    `check_architecture.py --base v2.6.6` 0 ERROR；`nebula-settings` 115 过、
+    `nebula-terminal` 484 过；app 3225 条 = 3180 过 / 3 败 / 42 ignored，3 败均为
+    本机环境项（并行 flaky 的 `git_completion_real_repository…` 单跑过、系统语言、
+    钥匙串授权）。Windows 仅做了 `x86_64-pc-windows-msvc` 交叉类型检查。
+  - 待办：未 push；实机验收未做（设置页、分组树 / 经典列表切换、SSH 首连只弹
+    一次密码、WSL 来宾路径 chip 与 diff）；`v2.5.0-fork` 时期的旧版覆盖嫌疑文件
+    未逐一复核（`keyboard_bindings.rs` 及其测试、`launcher_menu/tests.rs`、
+    `terminal/element.rs`、`vcs_panel/list_model.rs` / `rows.rs`）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 
