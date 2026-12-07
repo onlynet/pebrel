@@ -10,6 +10,19 @@ fn shell(id: &str) -> crate::shell_detect::DetectedShell {
     }
 }
 
+/// 与上游 `workspace::tests::palette_ssh_hosts` 同构的夹具（上游 release 线的
+/// `shell_palette_rows` 收 `&SshHostLists`）；夹具是兄弟测试模块的私有项，这里
+/// 就地留一份，不改上游文件的可见性。
+fn palette_ssh_hosts(hosts: &[(&str, &str)]) -> crate::gpui_shell::ssh_hosts::SshHostLists {
+    let mut lists = crate::gpui_shell::ssh_hosts::SshHostLists::default();
+    for (host, label) in hosts {
+        let mut profile = lists.profiles.for_destination(host);
+        profile.label = Some((*label).to_owned());
+        lists.profiles.upsert(profile);
+    }
+    lists
+}
+
 fn open(cx: &mut TestAppContext) -> (Entity<NebulaWorkspace>, VisualTestContext) {
     let hub = crate::runtime_api::RuntimeHub::new();
     cx.update(|cx| {
@@ -37,7 +50,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<NebulaWorkspace>, VisualTestContext)
             workspace.palette_override = Some(shell_palette_rows(
                 vec![shell("cmd"), shell("pwsh")],
                 vec![],
-                [("test-host".into(), String::new())],
+                &palette_ssh_hosts(&[("test-host", "")]),
                 "cmd",
                 workspace_ui_language(),
             ));
@@ -73,10 +86,9 @@ fn ssh_launcher_search_matches_host_label_and_multiple_keywords(cx: &mut TestApp
         workspace.palette_override = Some(shell_palette_rows(
             vec![shell("cmd"), shell("pwsh")],
             vec![],
-            [("test-host".into(), String::new()), ("named-host".into(), "alice 生产".to_owned())],
+            &palette_ssh_hosts(&[("test-host", ""), ("named-host", "alice 生产")]),
             "cmd",
             workspace_ui_language(),
-            1.0,
         ));
         cx.notify();
     });

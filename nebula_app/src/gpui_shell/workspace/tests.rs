@@ -1013,7 +1013,7 @@ mod ssh_sidebar_group_tests {
     fn ssh_panes_nest_under_the_host_with_project_subgroups(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1095,7 +1095,7 @@ mod ssh_sidebar_group_tests {
     fn a_fresh_ssh_task_lands_in_the_host_fallback_subgroup(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1160,7 +1160,7 @@ mod ssh_sidebar_group_tests {
     fn new_terminal_from_an_ssh_task_inherits_host_and_remote_cwd(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1220,7 +1220,7 @@ mod ssh_sidebar_group_tests {
     fn split_from_an_ssh_task_inherits_host_and_remote_cwd(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1255,7 +1255,7 @@ mod ssh_sidebar_group_tests {
                     WorkspaceTab::Terminal { panes, focused, .. } => panes
                         .iter()
                         .find(|pane| pane.id == *focused)
-                        .map(|pane| super::super::tab_duplication::split_launch(pane.view.read(cx))),
+                        .map(|pane| super::super::tab_duplication::split_launch(pane.view.read(cx), cx)),
                     _ => panic!("expected a terminal tab"),
                 }
                 .expect("the focused pane owns the split identity");
@@ -1282,7 +1282,7 @@ mod ssh_sidebar_group_tests {
                     WorkspaceTab::Terminal { panes, focused, .. } => panes
                         .iter()
                         .find(|pane| pane.id == *focused)
-                        .map(|pane| super::super::tab_duplication::split_launch(pane.view.read(cx))),
+                        .map(|pane| super::super::tab_duplication::split_launch(pane.view.read(cx), cx)),
                     _ => panic!("expected a terminal tab"),
                 }
                 .expect("the focused pane owns the split identity");
@@ -1309,7 +1309,7 @@ mod ssh_sidebar_group_tests {
 
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1405,7 +1405,7 @@ mod ssh_sidebar_group_tests {
     fn the_group_chip_follows_a_probe_head_when_the_pane_shell_is_silent(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1485,7 +1485,7 @@ mod ssh_sidebar_group_tests {
     fn tabs_section_collapse_hides_local_and_ssh_rows(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;
@@ -1581,7 +1581,7 @@ mod ssh_sidebar_group_tests {
     fn git_drawer_click_edges_request_remote_refreshes(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::gpui_shell::init(cx, None);
+            crate::gpui_shell::init(cx, Default::default());
             windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
         });
         let mut workspace = None;

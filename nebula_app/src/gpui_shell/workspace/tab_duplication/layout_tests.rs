@@ -75,12 +75,6 @@ fn duplicate_bare_wsl_keeps_the_panes_frozen_distribution(cx: &mut TestAppContex
 /// 上 `--cd <来宾 cwd>`——与 SSH 聚焦时的新终端、AI 会话分叉同一口径。
 #[gpui::test]
 fn new_tab_from_a_guest_native_wsl_pane_inherits_the_guest_directory(cx: &mut TestAppContext) {
-    if crate::platform::profile_test_isolation::run_exact_child(
-        "gpui_shell::workspace::tab_duplication::layout_tests::new_tab_from_a_guest_native_wsl_pane_inherits_the_guest_directory",
-        None,
-    ) {
-        return;
-    }
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::gpui_shell::math_view::register(cx);

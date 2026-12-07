@@ -307,7 +307,14 @@ impl server::Handler for Loopback {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if !matches!(self.mode, Mode::RejectSftp | Mode::HangSftp | Mode::AcceptSftp) {
+        if !matches!(
+            self.mode,
+            Mode::RejectSftp
+                | Mode::HangSftp
+                | Mode::AcceptSftp
+                | Mode::BusyFirstSftpChannel
+                | Mode::BusyFirstSftpTransport
+        ) {
             // loopback 不提供 SFTP：快路径的 SFTP 直装层在此快速失败、落回
             // python 安装（真实主机的 SFTP 行为由端到端验证覆盖）。
             return session.channel_failure(channel);

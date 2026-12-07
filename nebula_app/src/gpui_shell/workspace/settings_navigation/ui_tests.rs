@@ -841,7 +841,7 @@ fn sidebar_group_branch_chip_hovers_the_full_branch_name(cx: &mut TestAppContext
     let hub = crate::runtime_api::RuntimeHub::new();
     cx.update(|cx| {
         gpui_component::init(cx);
-        crate::gpui_shell::init(cx, None);
+        crate::gpui_shell::init(cx, Default::default());
         cx.set_global(crate::gpui_shell::config::Settings::load(nebula_settings::ThemeName::Nord));
         windowing::initialize(cx, hub.clone());
     });
@@ -1092,24 +1092,13 @@ fn ai_agent_sidebar_toggle_switches_renderers(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    // 默认关：经典扁平列表——条目行在、可点击折叠（TABS 卷帘状态机），
-    // 没有分组头与分组段头的 hairline。
+    // 默认关：经典扁平列表——条目行在，没有分组头与分组段头的 hairline。
+    // 经典列表的 TABS 卷帘折叠（分区头 + `tabs_section_collapsed`）已随上游
+    // v2.6.6 整体移除，该状态现在只属于分支的分组树。
     redraw(&mut cx);
     assert!(cx.debug_bounds("sidebar-tab-0").is_some(), "classic rows render");
     assert!(cx.debug_bounds("sidebar-tabs-hairline").is_none(), "no grouped section hairline");
     assert!(cx.debug_bounds("sidebar-group-name-workspace").is_none(), "no group header");
-    // 组头 on_click 在测试环境有已知命中问题（见上方滚轮测试的注释）。
-    // 上游 `toggle_tabs_section` 是 sidebar 模块私有，这里直接复刻其状态
-    // 翻转（卷帘折叠动画状态 `tabs_fold_*` 已随上游 v2.6.6 退场，翻转即落点）。
-    workspace.update(&mut cx, |workspace, cx| {
-        workspace.tabs_section_collapsed = !workspace.tabs_section_collapsed;
-        cx.notify();
-    });
-    redraw(&mut cx);
-    workspace.read_with(&cx, |workspace, _| {
-        assert!(workspace.tabs_section_collapsed, "legacy toggle flips the fold state");
-    });
-    assert!(cx.debug_bounds("sidebar-tab-0").is_none(), "classic fold hides the list");
 
     // 开启：分组样式——组头与 hairline 出现，条目行回归（折叠状态由两个
     // 分区各自持有，切开关不清空）。
