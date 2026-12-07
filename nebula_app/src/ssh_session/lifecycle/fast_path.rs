@@ -130,11 +130,21 @@ pub(super) async fn open_shell_channel_fast(
     probe: bool,
 ) -> Result<(super::ShellChannel, String), SessionError> {
     let hook_token = super::super::remote_hook_token()?;
+    // 上游 v2.6.6 合同（`open_shell_channel`）：只放行一个通道的网关必须把首个
+    // 通道给用户的 shell。先开 PTY 占住它，SFTP / python 安装与分派都在其后；
+    // 额外通道被拒时在已占住的 PTY 上开普通 shell。`probe == false` 是上游
+    // `connect_shell` 判定「探测即断连」后的重试——不再碰辅助通道。
+    let mut channel = super::open_pty(&acquired.session, size).await?;
+    if !probe {
+        return plain_shell(channel, &hook_token, remote_cwd, probe).await;
+    }
+    let mut aux = AuxChannels::default();
+    // ① 缓存命中 → 直接 exec 免 SFTP。
     if let Some(root) = cached_root(&acquired.key) {
-        match dispatch_shell(&acquired.session, size, &root, &hook_token, remote_cwd).await {
-            Ok(result) => {
+        match dispatch_on(&mut channel, &root, &hook_token, remote_cwd).await {
+            Ok(()) => {
                 maybe_verify(acquired, false);
-                return Ok(result);
+                return Ok((channel, hook_token));
             },
             Err(error) => log::warn!(
                 target: "nebula",
@@ -142,45 +152,120 @@ pub(super) async fn open_shell_channel_fast(
                 acquired.key
             ),
         }
+        // exec 被拒的通道不可复用（上游同款：finish 后重开 PTY）。
+        let _ = channel.finish().await;
+        channel = super::open_pty(&acquired.session, size).await?;
     }
     // ② SFTP 直装：python 退出关键路径（无 python3 主机也能集成）。
-    if let Some(root) = install_via_sftp(acquired, INSTALL_BUDGET).await {
+    if let Some(root) = install_via_sftp(acquired, INSTALL_BUDGET, &mut aux).await {
         remember_root(&acquired.key, &root);
-        match dispatch_shell(&acquired.session, size, &root, &hook_token, remote_cwd).await {
-            Ok(result) => {
+        match dispatch_on(&mut channel, &root, &hook_token, remote_cwd).await {
+            Ok(()) => {
                 maybe_verify(acquired, false);
-                return Ok(result);
+                return Ok((channel, hook_token));
             },
             Err(error) => log::warn!(
                 target: "nebula",
                 "SSH dispatch rejected after SFTP install (root {root}): {error}; trying python",
             ),
         }
+        let _ = channel.finish().await;
+        channel = super::open_pty(&acquired.session, size).await?;
     }
     // ③ python 安装兜底：SFTP 不可用/失败的主机仍能经 python 装（provider
-    // hooks 与资产升级也由它和后台 verify 负责）。
-    if let Some(root) = install(&acquired.session, INSTALL_BUDGET).await {
-        remember_root(&acquired.key, &root);
-        match dispatch_shell(&acquired.session, size, &root, &hook_token, remote_cwd).await {
-            Ok(result) => {
-                maybe_verify(acquired, false);
-                return Ok(result);
-            },
-            Err(error) => log::warn!(
-                target: "nebula",
-                "SSH dispatch rejected after install (root {root}): {error}; delegating",
-            ),
+    // hooks 与资产升级也由它和后台 verify 负责）。额外通道已被拒或会话已断
+    // 时不再占新通道。
+    if !aux.refused && !aux.ended {
+        if let Some(root) = install(&acquired.session, INSTALL_BUDGET, &mut aux).await {
+            remember_root(&acquired.key, &root);
+            match dispatch_on(&mut channel, &root, &hook_token, remote_cwd).await {
+                Ok(()) => {
+                    maybe_verify(acquired, false);
+                    return Ok((channel, hook_token));
+                },
+                Err(error) => log::warn!(
+                    target: "nebula",
+                    "SSH dispatch rejected after install (root {root}): {error}; delegating",
+                ),
+            }
         }
     }
+    if aux.ended {
+        // 会话在安装途中断开：按上游 `resume::supported` 的口径回 ConnectionReset，
+        // `connect_shell` 据此丢弃这条连接、以 `probe = false` 重连一次。
+        let _ = channel.finish().await;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "SSH connection ended during the fast-path install",
+        )
+        .into());
+    }
+    if aux.refused {
+        log::info!(
+            target: "nebula",
+            "SSH host grants a single channel for {}; opening an ordinary shell",
+            acquired.key
+        );
+        return plain_shell(channel, &hook_token, remote_cwd, probe).await;
+    }
+    // ④ 仍拿不到 root：委托上游（它自己编排 PTY），先让出占住的通道。
     log::warn!(
         target: "nebula",
         "SSH fast-path shell dispatch unavailable for {}; delegating to the upstream prepare path",
         acquired.key
     );
+    let _ = channel.finish().await;
     let result =
         super::open_shell_channel(&acquired.session, size, remote_cwd, target, probe).await;
     maybe_verify(acquired, true);
     result
+}
+
+/// 一次建连里「辅助通道可用性」的旁证，供入口判定退路：
+/// - `refused`：服务器拒绝打开通道（`ChannelOpenFailure`）——只放行一个通道的
+///   网关，对应上游 `resume::ShellCapability::SingleChannel`；
+/// - `ended`：会话在尝试途中断开（上游 `resume::supported` 对 Disconnect /
+///   SendError 回 `ConnectionReset`，`connect_shell` 据此重连一次）。
+#[derive(Default)]
+struct AuxChannels {
+    refused: bool,
+    ended: bool,
+}
+
+impl AuxChannels {
+    fn note_open_error(&mut self, error: &russh::Error) {
+        self.refused |= matches!(error, russh::Error::ChannelOpenFailure(_));
+        self.ended |= matches!(error, russh::Error::Disconnect | russh::Error::SendError);
+    }
+
+    fn note_exec_error(&mut self, session: &SharedSession, error: &SessionError) {
+        self.ended |= session.is_closed()
+            || matches!(
+                error.downcast_ref::<russh::Error>(),
+                Some(russh::Error::Disconnect | russh::Error::SendError)
+            );
+    }
+}
+
+/// 单通道退路（上游 `open_shell_channel` 非 posix 分支的同款）：在已占住的
+/// PTY 上开普通登录 shell；`probe` 时同样注入远端 hook 环境变量。
+async fn plain_shell(
+    mut channel: super::ShellChannel,
+    hook_token: &str,
+    remote_cwd: Option<&str>,
+    probe: bool,
+) -> Result<(super::ShellChannel, String), SessionError> {
+    channel.allows_auxiliary_channels = false;
+    if probe {
+        channel.set_env(false, "NEBULA_REMOTE_HOOK_TOKEN", hook_token.to_owned()).await?;
+        let _ = channel.set_env(false, "NEBULA_PANE_REMOTE", "1").await;
+    }
+    channel.request_shell(true).await?;
+    super::wait_request_success(&mut channel, "shell").await?;
+    if let Some(command) = super::super::initial_remote_cd_command(remote_cwd) {
+        channel.data_bytes(command).await?;
+    }
+    Ok((channel, hook_token.to_owned()))
 }
 
 /// 安装探测（尽力而为）：snapshot → plan → 有差异则 apply。
@@ -191,11 +276,16 @@ pub(super) async fn open_shell_channel_fast(
 /// snapshot 本身失败、响应不可解析或主机显式禁用（`plan` Ok(None)）才返回
 /// `None`（交回委托路径）。与 `integration::prepare` 同一形状（那里只回
 /// 命令串拿不出 root，故在此组装同一批 `pub(crate)` 件）。
-async fn install(session: &SharedSession, budget: Duration) -> Option<String> {
+async fn install(
+    session: &SharedSession,
+    budget: Duration,
+    aux: &mut AuxChannels,
+) -> Option<String> {
     let channel = match session.channel_open_session().await {
         Ok(channel) => channel,
         Err(error) => {
             log::warn!(target: "nebula", "SSH integration snapshot channel failed: {error}");
+            aux.note_open_error(&error);
             return None;
         },
     };
@@ -211,6 +301,7 @@ async fn install(session: &SharedSession, budget: Duration) -> Option<String> {
         Ok(raw) => raw,
         Err(error) => {
             log::warn!(target: "nebula", "SSH integration snapshot failed: {error}");
+            aux.note_exec_error(session, &error);
             return None;
         },
     };
@@ -319,8 +410,14 @@ fn merge_manifest_assets(existing: &str, updates: &[(&'static str, String)]) -> 
 /// 在**已认证的池化会话**上开 SFTP 子系统（镜像 `ssh_session::open_sftp` 的
 /// 通道参数，但不按目的地重解析——跳板/代理 profile 下重解析可能路由到
 /// 另一条连接）。单包/在途上限的理由见 `ssh_sftp::limits`。
-async fn open_sftp_on(session: &SharedSession) -> Option<SftpSession> {
-    let mut channel = session.channel_open_session().await.ok()?;
+async fn open_sftp_on(session: &SharedSession, aux: &mut AuxChannels) -> Option<SftpSession> {
+    let mut channel = match session.channel_open_session().await {
+        Ok(channel) => channel,
+        Err(error) => {
+            aux.note_open_error(&error);
+            return None;
+        },
+    };
     channel.request_subsystem(true, "sftp").await.ok()?;
     // 先等 subsystem 应答再握手：被拒绝（无 sftp 的服务器）即刻失败，不会
     // 把 SFTP INIT 字节吐进通道（那会污染 pane 数据流），也不必等外层预算。
@@ -398,9 +495,14 @@ async fn write_asset_atomic(
 /// 直接返回（零写入）；③ 缺席/过期 → **POSIX 门槛**（`exec sh -c true` 一轮
 /// 往返；Windows 等非 POSIX 远端到此为止，绝不留垃圾文件）→ 写全部资产 +
 /// manifest 合并落盘。任何失败返回 `None`，交回 python 安装兜底。
-async fn install_via_sftp(acquired: &AcquiredSession, budget: Duration) -> Option<String> {
+async fn install_via_sftp(
+    acquired: &AcquiredSession,
+    budget: Duration,
+    aux: &mut AuxChannels,
+) -> Option<String> {
     let install = async {
-        let sftp = open_sftp_on(&acquired.session).await.ok_or("SFTP subsystem unavailable")?;
+        let sftp =
+            open_sftp_on(&acquired.session, aux).await.ok_or("SFTP subsystem unavailable")?;
         let home = sftp
             .canonicalize(".".to_owned())
             .await
@@ -418,7 +520,13 @@ async fn install_via_sftp(acquired: &AcquiredSession, budget: Duration) -> Optio
         }
         // POSIX 门槛：向非 POSIX 主机写文件只会留下永远用不上的残件。
         let gate = super::super::exec::capture(
-            acquired.session.channel_open_session().await.map_err(|error| error.to_string())?,
+            match acquired.session.channel_open_session().await {
+                Ok(channel) => channel,
+                Err(error) => {
+                    aux.note_open_error(&error);
+                    return Err(format!("POSIX gate channel: {error}"));
+                },
+            },
             "exec sh -c true",
             b"",
             budget,
@@ -486,34 +594,20 @@ async fn apply(
     Ok(())
 }
 
-/// 新通道 + PTY + 免 python 分派请求。三步各等一次 Success；任何一步被拒
-/// 即整体失败（调用方决定重装还是委托）。
-async fn dispatch_shell(
-    session: &SharedSession,
-    size: WindowSize,
+/// 在已占住的 PTY 通道上发免 python 分派请求：exec + 等一次 Success + 初始
+/// cd；被拒即整体失败（调用方决定重装、委托还是退回普通 shell）。
+async fn dispatch_on(
+    channel: &mut super::ShellChannel,
     root: &str,
     hook_token: &str,
     remote_cwd: Option<&str>,
-) -> Result<(super::ShellChannel, String), SessionError> {
-    let mut channel = super::own_channel(session.channel_open_session().await?);
-    channel
-        .request_pty(
-            true,
-            "xterm-256color",
-            u32::from(size.num_cols),
-            u32::from(size.num_lines),
-            u32::from(size.cell_width) * u32::from(size.num_cols),
-            u32::from(size.cell_height) * u32::from(size.num_lines),
-            &[],
-        )
-        .await?;
-    super::wait_request_success(&mut channel, "fast-path shell PTY").await?;
+) -> Result<(), SessionError> {
     channel.exec(true, shell_dispatch(root, hook_token)).await?;
-    super::wait_request_success(&mut channel, "fast-path shell").await?;
+    super::wait_request_success(channel, "fast-path shell").await?;
     if let Some(command) = super::super::initial_remote_cd_command(remote_cwd) {
         channel.data_bytes(command).await?;
     }
-    Ok((channel, hook_token.to_owned()))
+    Ok(())
 }
 
 /// 后台校验：宽预算重跑一次安装（补装缺失文件/升级资产/刷新缓存，
@@ -526,7 +620,7 @@ fn maybe_verify(acquired: &AcquiredSession, delegated: bool) {
     let key = acquired.key.clone();
     tokio::spawn(async move {
         // 失败路径的 warn 已在 install 内部落盘；这里只负责缓存与资产升级。
-        if let Some(root) = install(&session, VERIFY_BUDGET).await {
+        if let Some(root) = install(&session, VERIFY_BUDGET, &mut AuxChannels::default()).await {
             remember_root(&key, &root);
         }
     });
