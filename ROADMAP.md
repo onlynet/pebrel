@@ -50,9 +50,15 @@
     `nebula-terminal` 484 过；app 3225 条 = 3180 过 / 3 败 / 42 ignored，3 败均为
     本机环境项（并行 flaky 的 `git_completion_real_repository…` 单跑过、系统语言、
     钥匙串授权）。Windows 仅做了 `x86_64-pc-windows-msvc` 交叉类型检查。
-  - 待办：未 push；实机验收未做（设置页、分组树 / 经典列表切换、SSH 首连只弹
-    一次密码、WSL 来宾路径 chip 与 diff）；`v2.5.0-fork` 时期的旧版覆盖嫌疑文件
-    未逐一复核（`keyboard_bindings.rs` 及其测试、`launcher_menu/tests.rs`、
+  - 已推送：tag `v2.6.6-main-fork` 与分支 `feat/sidebar_tree_v266r` 到 origin。
+  - 产物（2026-12-07，2a2224e8 clean）：`dist/Pebrel-v2.6.6-macos-x64.dmg`（46 MB，
+    SHA256 `6b80b334497e8ea401e19e1bcb04d3375953e058bc0c18425761df900903e97e`）与
+    散装 `dist/Pebrel.app`；挂载验收通过（最低系统 12.0、版本 2.6.6 build 1、
+    codesign、`--version` 哈希与 HEAD 一致）。12-03 的 main 基线包保留为
+    `dist/Pebrel-v2.6.6-macos-x64-main.dmg` / `dist/Pebrel-v2.6.6-main.app`。
+  - 待办：实机验收未做（设置页、分组树 / 经典列表切换、SSH 首连只弹一次密码、
+    WSL 来宾路径 chip 与 diff）；`v2.5.0-fork` 时期的旧版覆盖嫌疑文件未逐一复核
+    （`keyboard_bindings.rs` 及其测试、`launcher_menu/tests.rs`、
     `terminal/element.rs`、`vcs_panel/list_model.rs` / `rows.rs`）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
