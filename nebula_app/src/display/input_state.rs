@@ -348,6 +348,14 @@ fn prompt_line_snapshot(
         && let Some((head, input)) = text.split_once('>')
         && cmd_path_prompt(head)
     {
+        // Without an OSC 133;B boundary the grid cannot tell a `$P$G ` separator from
+        // a typed leading space. The keystroke mirror can: drop the space only when the
+        // rest is exactly what was typed. Recall, completion and cursor edits keep it,
+        // so history skips a line whose leading space has no known origin.
+        let input = match input.strip_prefix(' ') {
+            Some(rest) if !typed_tail.is_empty() && rest == typed_tail => rest,
+            _ => input,
+        };
         return Some(PromptLineSnapshot { prompt: format!("{head}>"), input: input.to_owned() });
     }
     if typed_tail.is_empty() || !text.ends_with(typed_tail) {
@@ -408,19 +416,41 @@ fn safe_shell_prompt_marker(prompt: &str, marker: char, env: &SuggestEnv) -> boo
     marker == '>' && likely_prompt(prompt, marker, env)
 }
 
-fn remote_prompt_anchor(prompt: &str, expected_marker: char) -> Option<&str> {
+// Bash prompts can include a clock that changes while the command is running.
+fn strip_remote_prompt_clock(prompt: &str) -> Option<&str> {
+    let (clock, body) = prompt.strip_prefix('[')?.split_once("] ")?;
+    let mut parts = clock.split(':');
+    for limit in [24u8, 60, 60] {
+        let part = parts.next()?;
+        if part.len() != 2
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || part.parse::<u8>().ok()? >= limit
+        {
+            return None;
+        }
+    }
+    parts.next().is_none().then_some(body)
+}
+
+fn remote_prompt_anchor(prompt: &str, expected_marker: char) -> Option<(bool, &str)> {
     let normalized = prompt.trim_end();
     if normalized.chars().next_back()? != expected_marker {
         return None;
     }
     let head = normalized[..normalized.len() - expected_marker.len_utf8()].trim_end();
+    let without_clock = strip_remote_prompt_clock(head);
+    let head = without_clock.unwrap_or(head);
     let colon = head.find(':')?;
     let suffix = head[colon + 1..].trim_start();
     if !matches!(suffix.chars().next(), Some('~' | '/')) {
         return None;
     }
+    if without_clock.is_some() && suffix.contains(expected_marker) {
+        return None;
+    }
     let anchor = head[..colon].trim();
-    (!anchor.is_empty() && !anchor.chars().any(char::is_whitespace)).then_some(anchor)
+    (!anchor.is_empty() && !anchor.chars().any(char::is_whitespace))
+        .then_some((without_clock.is_some(), anchor))
 }
 
 fn input_after_prompt(
@@ -609,6 +639,41 @@ mod tests {
     }
 
     #[test]
+    fn cmd_prompt_without_boundary_keeps_a_typed_leading_space_for_history() {
+        use nebula_terminal::event::VoidListener;
+        use nebula_terminal::event_loop::StreamProcessor;
+        use nebula_terminal::grid::Grid;
+
+        // (screen after the prompt, keystroke mirror, input). `$P$G` prints `C:\work>`
+        // and `$P$G ` prints `C:\work> `; neither emits an OSC 133;B boundary here.
+        // A leading space in the input keeps the line out of history.
+        for (screen, typed, input) in [
+            ("dir", "dir", "dir"),
+            (" echo private", " echo private", " echo private"),
+            (" dir", "dir", "dir"),
+            ("  echo private", " echo private", " echo private"),
+            // History recall leaves no mirror: the plain line is recorded, and a
+            // leading space of unknown origin keeps the line out of history.
+            ("dir", "", "dir"),
+            (" dir", "", " dir"),
+        ] {
+            let size = Grid::<Cell>::new(2, 80, 0);
+            let mut terminal = Term::new(Default::default(), &size, VoidListener);
+            let bytes = format!(r"C:\work>{screen}");
+            StreamProcessor::default().feed(&mut terminal, &VoidListener, bytes.as_bytes());
+            let snapshot = nebula_prompt_line_from_raw_grid(
+                &terminal,
+                terminal.grid().cursor.point,
+                typed,
+                &SuggestEnv::Local,
+            )
+            .unwrap_or_else(|| panic!("{screen:?} typed {typed:?}"));
+            assert_eq!(snapshot.prompt, r"C:\work>");
+            assert_eq!(snapshot.input, input, "{screen:?} typed {typed:?}");
+        }
+    }
+
+    #[test]
     fn remote_prompts_reconcile_without_nebula_arrow() {
         for env in [
             SuggestEnv::Wsl { distro: "Ubuntu".to_owned() },
@@ -679,6 +744,23 @@ mod tests {
         assert!(!shell_prompt_restored("❯", "❯ ", &env));
         assert!(!shell_prompt_restored("Password:", "Password: ", &env));
         assert!(!shell_prompt_restored("u944-pdsgd9gu:~#", "build output#", &env));
+    }
+
+    #[test]
+    fn remote_prompt_clock_can_advance_while_the_same_host_is_busy() {
+        let env = SuggestEnv::Ssh { destination: "dev@box".into() };
+        let before = "[23:59:58] dev@box:~$";
+        assert!(shell_prompt_restored(before, "[00:00:02] dev@box:/work$ ", &env));
+        for other in [
+            "[00:00:02] dev@other:/work$",
+            "[00:00:02] root@box:~#",
+            "[00:00:02] dev@box:~$ echo $",
+            "[99:78:69] dev@box:~$",
+            "[00:00:02] dev@box:~$ draft",
+            "dev@box:~$",
+        ] {
+            assert!(!shell_prompt_restored(before, other, &env), "{other}");
+        }
     }
 
     #[test]

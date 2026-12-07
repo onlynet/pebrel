@@ -80,10 +80,12 @@ share this code; its narrow-slot behavior is the precedent, not a dependency.
 - Unit tests in `cell_text.rs` pin the wide tolerance (emoji shrinks, CJK at
   the span and slightly above it does not), the narrow 1.4 legacy tolerance,
   and the PUA carve-out.
-- The full workspace/terminal test suites pass; the two `git_completion`
-  failures reproduce on the pristine tree and are environment-bound.
-- Shaping itself is exercised by the existing Linux headless real-font tests;
-  Windows test contexts use a no-op text system and cannot prove raster sizes.
+- Linux x86-64 headless GPUI with the bundled Maple Mono Normal NF CN at
+  13 px allocates 14 px to two compact columns. The published renderer shaped
+  `漢` to 15.6 px; the candidate shapes the same glyph to 14 px.
+- On that build, shaping 500 rows of 80 columns with warm caches took
+  8.92 → 8.71 ms for ASCII and 8.02 → 8.71 ms for a sample with eight wide
+  cells per row. These samples measure shaping, separate from drawing.
 
 ## Supersedes
 

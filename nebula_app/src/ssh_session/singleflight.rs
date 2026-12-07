@@ -1,7 +1,9 @@
 //! 连接池的 single-flight 与自愈（fork 增量；上游建连逻辑零改动）。
 //!
 //! A：per-pool-key 建连互斥——并发首连在锁上排队，胜者认证入池后，等待
-//!    者经上游 `authenticated_route` 开头的池前检查自然复用；
+//!    者经上游 `authenticated_route` / `connect_shell` 开头的池前检查自然
+//!    复用（v2.6.6 起 `connect_shell` 绕过 `authenticated_route`，门卫挂在
+//!    它外层）；
 //! S1：后台 exec 通道打开失败即摘除池条目，池在下一次用户建连时自愈；
 //! S3：池条目驱逐感知存活 pane 计数，最后一个使用者离开才驱逐。
 
@@ -9,9 +11,11 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
+use nebula_terminal::event::WindowSize;
+
 use super::{
     AcquiredSession, NoopSshEventHost, ResolvedRoute, SessionError, SharedSession, SshDestination,
-    SshEventHost,
+    SshEventHost, lifecycle::ShellChannel, resume::ResumeTarget,
 };
 
 fn establishment_registry() -> &'static StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
@@ -63,6 +67,26 @@ pub(super) async fn authenticated_route_serialized<H: SshEventHost>(
     }
     let key = route.pool_key();
     serialized(&key, super::authenticated_route(route, progress, unattended, allow_host_key_prompt))
+        .await
+}
+
+/// 上游 v2.6.6 的 `lifecycle::connect_shell` 绕过了 `authenticated_route`：
+/// 池未命中直接 `fresh_route`，且要到 shell 通道开成之后才发布进池。单飞
+/// 门卫因此挂在它外层——池未命中时同 pool_key 的并发首连整体排队，等待者
+/// 进门即命中胜者已发布的池条目（只锁 `fresh_route` 会留出「认证完成到
+/// 发布」的空窗，等待者会在空窗里再认证一次）；池已命中的后续 pane 不排队。
+pub(super) async fn connect_shell_serialized<H: SshEventHost>(
+    route: &ResolvedRoute,
+    size: WindowSize,
+    remote_cwd: Option<&str>,
+    target: Option<&ResumeTarget>,
+    progress: &H,
+) -> Result<(AcquiredSession, ShellChannel, String), SessionError> {
+    let key = route.pool_key();
+    if super::pool::cached(&key).await.is_some() {
+        return super::lifecycle::connect_shell(route, size, remote_cwd, target, progress).await;
+    }
+    serialized(&key, super::lifecycle::connect_shell(route, size, remote_cwd, target, progress))
         .await
 }
 
@@ -140,9 +164,9 @@ pub(super) async fn open_exec_channel_recovered(
     .await
     .map_err(|err| format!("SSH 地址解析任务失败: {err}"))??;
 
+    let route = super::resolve_connection_route(&destination, &profile, 0, None).await?;
     let acquired =
-        super::authenticated_session_at(&destination, &profile, None::<&NoopSshEventHost>, 0)
-            .await?;
+        authenticated_route_serialized(&route, None::<&NoopSshEventHost>, false, true).await?;
     match super::lifecycle::network("exec channel", acquired.session.channel_open_session()).await {
         Ok(channel) => Ok(channel),
         Err(error) => {

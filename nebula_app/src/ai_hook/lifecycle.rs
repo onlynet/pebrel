@@ -27,6 +27,7 @@ struct Owner {
     pid: Option<u32>,
     remote_process: Option<String>,
     bridge_instance: Option<String>,
+    antigravity_lease: Option<super::native_events::AntigravityForegroundLease>,
 }
 
 /// Owns status and arbitration. Adapters may submit facts but cannot set fields.
@@ -100,6 +101,9 @@ impl AgentActivity {
     }
     pub fn primary_pid(&self) -> Option<u32> {
         self.owner.as_ref().and_then(|owner| owner.pid)
+    }
+    pub fn primary_session(&self) -> Option<&str> {
+        self.owner.as_ref().and_then(|owner| owner.session.as_deref())
     }
     pub fn allows_screen(&self) -> bool {
         !self.command_ended
@@ -183,8 +187,10 @@ impl AgentActivity {
 
     pub fn submitted_text(&mut self, program: &str, text: &str) {
         // Codex /plan 只切换交互模式，不触发任务 hook；若先制造 Running，
-        // 对话输入会一直等一个不存在的完成事件。普通任务仍保留提交屏障。
-        if program == "codex" && text.trim() == "/plan" {
+        // 对话输入会一直等一个不存在的完成事件。Antigravity /new 同理只切新会话。
+        if (program == "codex" && text.trim() == "/plan")
+            || (program == "antigravity" && text.trim() == "/new")
+        {
             self.input_sent();
         } else {
             self.submitted();
@@ -259,17 +265,64 @@ impl AgentActivity {
                 || matches!(event.source.as_str(), "pi" | "omp")
                     && owner.bridge_instance.is_some()
                     && owner.bridge_instance == event.bridge_instance;
+            // Antigravity spawns in-process subagents inside an active primary turn (`Working`
+            // or `Blocked`). Even if a forked subagent's parent registration file is not yet
+            // readable on disk when its `SessionStart` fires, an in-flight foreground turn must
+            // never be replaced mid-turn; legitimate `/new` switches occur only between turns.
+            let active_antigravity_turn = owner.source == "antigravity"
+                && matches!(self.status(), AgentStatus::Working | AgentStatus::Blocked);
             match (owner.pid, event.agent_pid) {
                 (Some(primary), Some(incoming)) if primary != incoming => return false,
                 _ if owner.session.is_some()
                     && event.session_id.is_some()
                     && owner.session != event.session_id
-                    && !(same_process && event.kind == AiHookKind::SessionStart) =>
+                    && !(same_process
+                        && event.kind == AiHookKind::SessionStart
+                        && !active_antigravity_turn) =>
                 {
                     return false;
                 },
                 _ => {},
             }
+        }
+        true
+    }
+
+    fn antigravity_lease_for(
+        event: &AiHookEvent,
+    ) -> Option<super::native_events::AntigravityForegroundLease> {
+        (event.source == "antigravity" && event.remote_process.is_none())
+            .then_some(event.session_id.as_deref())
+            .flatten()
+            .map(super::native_events::AntigravityForegroundLease::acquire)
+    }
+
+    /// Synchronize a verified presence-lock probe with an existing Antigravity hook owner.
+    ///
+    /// Returns `false` when another agent owns the lifecycle, the probed PID does not
+    /// match the recorded primary process, or a primary Antigravity turn is still active,
+    /// so mid-turn work can never be hijacked. Does not fabricate hook coverage when no
+    /// hook has fired yet.
+    pub(crate) fn sync_probed_antigravity_session(&mut self, pid: u32, session_id: &str) -> bool {
+        let Some(owner) = &self.owner else {
+            return true;
+        };
+        if owner.source != "antigravity" {
+            return false;
+        }
+        if owner.session.as_deref() == Some(session_id) {
+            return true;
+        }
+        if owner.pid.is_some_and(|primary| primary != pid)
+            || matches!(self.status(), AgentStatus::Working | AgentStatus::Blocked)
+        {
+            return false;
+        }
+        let remote = owner.remote_process.is_some();
+        if let Some(owner) = &mut self.owner {
+            owner.session = Some(session_id.to_owned());
+            owner.antigravity_lease = (!remote)
+                .then(|| super::native_events::AntigravityForegroundLease::acquire(session_id));
         }
         true
     }
@@ -283,8 +336,12 @@ impl AgentActivity {
             if owner.bridge_instance.is_none() {
                 owner.bridge_instance = event.bridge_instance.clone();
             }
-            if event.session_id.is_some() {
-                owner.session = event.session_id.clone();
+            if let Some(session_id) = event.session_id.as_deref() {
+                if owner.session.as_deref() != Some(session_id) || owner.antigravity_lease.is_none()
+                {
+                    owner.antigravity_lease = Self::antigravity_lease_for(event);
+                }
+                owner.session = Some(session_id.to_owned());
             }
         } else {
             self.owner = Some(Owner {
@@ -293,6 +350,7 @@ impl AgentActivity {
                 pid: event.agent_pid,
                 remote_process: event.remote_process.clone(),
                 bridge_instance: event.bridge_instance.clone(),
+                antigravity_lease: Self::antigravity_lease_for(event),
             });
         }
     }

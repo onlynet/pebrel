@@ -26,6 +26,7 @@
     "fold_collapse": "Collapse the middle {count} lines",
     "view": "View",
     "raw": "Raw",
+    "no_output": "No output",
     "copy": "Copy source",
     "copied": "Copied",
     "filter": "Filter rows…",
@@ -142,7 +143,10 @@
   },
   "tray": {
     "show": "Show Pebrel",
-    "quit": "Quit"
+    "quit": "Quit",
+    "agent_waiting": "{agent} — waiting for input",
+    "tip_waiting": "Pebrel — agents waiting for input: {count}",
+    "tip_running": "Pebrel — agents running: {count}"
   },
   "sidebar": {
     "current_tasks": "Current tasks",
@@ -238,7 +242,9 @@
     },
     "opacity": {
       "title": "Window background opacity",
-      "description": "Lower values make terminal and Settings backgrounds more transparent. Text stays opaque."
+      "description": "Lower values make terminal backgrounds more transparent. Text stays opaque.",
+      "follow": "Settings follows window opacity",
+      "follow_description": "Also fades Settings navigation and cards. At 0% their backgrounds disappear; text and controls stay visible. Off by default to preserve readability."
     },
     "quick_terminal_unavailable": "Global shortcut could not be registered: {error}. Enable a GlobalShortcuts desktop portal or use the tray to show Pebrel.",
     "completion": {
@@ -573,7 +579,8 @@
       "choose_folder": "Choose a plugin folder containing plugin.toml",
       "refresh": "Refresh",
       "loading": "Loading installed plugins…",
-      "empty": "No plugins installed. Choose a plugin folder to install one.",
+      "empty": "No extensions installed",
+      "empty_hint": "Choose a folder containing plugin.toml to install an extension.",
       "failed": "Plugin operation failed: {error}",
       "installed": "Installed {name}.",
       "themes_added": "{count} of {total} bundled themes are in your theme library.",
@@ -595,7 +602,7 @@
       "checking_for_updates": "Checking for updates...",
       "new_version_available": "New version available",
       "update_check_failed": "Update check failed",
-      "gpu_accelerated_terminal_windows": "GPU-accelerated terminal · Windows",
+      "gpu_accelerated_terminal": "GPU-accelerated terminal · {platform}",
       "version_and_updates": "Version and updates",
       "automatically_check_for_updates": "Automatically check for updates",
       "update_channel": "Update channel",
@@ -697,9 +704,12 @@
       "restores_tabs_layout_and_directories": "Restores tabs, layout and directories, not the original processes.",
       "restored_tabs_start_new_shells": "Restored tabs start new shells; terminated programs are not resumed.",
       "continues_the_previous_conversation_when": "Continues the previous conversation when restoring an AI tab.",
-      "shows_ai_session_status_in": "Shows AI session status in the notification area."
+      "shows_ai_session_status_in": "Shows AI session status in the notification area.",
+      "tab_titles_stay_on_the_directory": "Tabs show the current folder or SSH host.",
+      "tab_titles_host_and_task": "SSH tabs use the saved host name or address. Hover over a tab to see the current AI task."
     },
     "pane": {
+      "keep_tab_titles": "Keep directory and host names in tab titles",
       "restore_default": "Restore default",
       "hide_details": "Hide details",
       "more_details": "More details",
@@ -713,6 +723,16 @@
       "aiapi_headline": "Special thanks to AIAPI for sponsoring this project!",
       "aiapi_description": "AIAPI is dedicated to building the most stable AI model relay on the web, providing a unified API for solo developers, tech teams, and enterprises. We deliver full-power, unthrottled Claude and GPT models—zero lobotomization, zero dilution, and 100% pure native performance. Backed by dynamic multi-route scheduling for high availability, complete transparency in latency and billing, and top-tier after-sales support that always has your back, AIAPI cuts API costs by 40%–98% compared to official rates.",
       "visit": "Visit and sign up"
+    },
+    "nav": {
+      "workspace": "Workspace",
+      "connections": "Connections",
+      "system": "System",
+      "startup": "Startup",
+      "alerts": "Alerts",
+      "completion": "Completion",
+      "mouse_selection": "Mouse and selection",
+      "tabs_windows": "Tabs and windows"
     }
   },
   "provider": {
@@ -884,7 +904,7 @@
     "image_paste_failed": "Could not paste image: {error}",
     "image_paste_busy": "An image paste is still in progress.",
     "image_paste_expired": "Image paste was canceled because the active input changed.",
-    "image_paste_limit": "This tab has reached its temporary image limit.",
+    "image_paste_limit": "This image would exceed the pane’s 128 MiB limit. Try again after the current work and cleanup finish.",
     "image_paste_disconnected": "Connect the SSH session before pasting an image.",
     "sent_to": "Sent to {target}",
     "yes": "Yes",
@@ -1003,6 +1023,7 @@
     "back_to_root": "Back to all commands",
     "group_count": "{count} commands",
     "add_group": "New group",
+    "rename_group": "Rename group",
     "group_name": "Group name",
     "builtin_group": "Built-in commands",
     "ungrouped": "Ungrouped",
@@ -1514,6 +1535,9 @@
     "managed_unknown": "The installation source could not be identified. Update through the source you originally used; the standalone installer is disabled for this copy.",
     "downloading_hint": "Downloading and verifying the update package for this device.",
     "no_verified_package": "This release has no verified update package for this device. Open the Releases page to download it manually.",
+    "download_zip": "Download ZIP",
+    "portable_hint": "Portable copies update manually. Download the ZIP, quit Pebrel, then extract it into a new folder.",
+    "portable_missing_zip": "Portable copies update manually. Open Releases to look for the ZIP that matches this device.",
     "check_fallback_failed": "GitHub API access is restricted (HTTP {status}), and the official Releases page could not be reached: {error}. Retry later or open the Releases page.",
     "check_unrecognized_release": "The official Releases page did not identify a supported stable version. Retry later or open the Releases page.",
     "installation_failed": "Update installation failed",
@@ -1646,6 +1670,18 @@
   "files.path_choose": "Choose a directory",
   "files.path_open": "Open directory",
   "files.path_failed": "Could not open this directory: {error}",
+  "tab_sleep": {
+    "action": "Sleep tab",
+    "automatic": "Sleep inactive tabs",
+    "automatic_help": "Release the shell of an inactive local tab after the idle period. Tabs with running jobs or pending input stay open.",
+    "off": "Off",
+    "after_minutes": "After {minutes} min",
+    "status": "Tab sleeping",
+    "wake": "Wake tab",
+    "busy": "Sleep is only available at a fresh shell prompt with no running jobs.",
+    "history_truncated": "The tab is sleeping. Only its most recent output could be kept.",
+    "wake_failed": "Could not start the shell in its original directory. The tab is still sleeping."
+  },
   "tab_menu": {
     "fork_ai_session": "Fork AI session",
     "move_to_new_window": "Move to new window",
@@ -1657,6 +1693,29 @@
     "tab_color": "Tab color"
   },
   "chrome": {
+    "tab_grouping": {
+      "label": "Group tabs",
+      "section": "GROUP",
+      "none": "No grouping",
+      "project": "By project",
+      "shell": "By shell",
+      "agents": "Agents",
+      "terminal": "Terminals",
+      "files": "Files",
+      "order_section": "ORDER",
+      "order_created": "Created",
+      "order_recent": "Recently active",
+      "order_manual": "Manual",
+      "order_default": "default",
+      "divider_insert": "Insert divider",
+      "divider_remove": "Remove divider",
+      "divider_below": "below active",
+      "divider_ungrouped": "no grouping only",
+      "divider_label": "Section",
+      "group_modifier": "Alt + click",
+      "collapse_all": "Collapse all groups",
+      "expand_all": "Expand all groups"
+    },
     "local_administrator": "Local Pebrel process is running as Windows administrator",
     "new_terminal_ctrl_shift_t": "New terminal (Ctrl+Shift+T)",
     "more": "More",
@@ -1687,7 +1746,8 @@
       "running_window_process": "{process} is still running. Closing the window will stop it."
     },
     "close_window": {
-      "title": "Close window?"
+      "title": "End the session and close?",
+      "force": "Force close"
     },
     "close_pane": {
       "title": "Close this pane?"
@@ -1712,6 +1772,13 @@
     "upload_files": "Upload files",
     "upload_folder": "Upload folder",
     "download": "Download to this computer",
+    "delete_selection": "Delete selected remote items",
+    "delete_title": "Delete {count} remote items?",
+    "delete_body": "The selected remote items will be permanently deleted.",
+    "delete_folder_body": "The selected remote items will be permanently deleted. Only empty folders can be deleted.",
+    "deleting": "Deleting remote items…",
+    "delete_changed": "{name} changed on the server. Review the refreshed list before deleting it.",
+    "delete_failed": "Could not delete {name}: {error}",
     "copy_item": "Copy remote item",
     "paste_here": "Paste into the current remote directory",
     "skip_unchanged": "Skip unchanged",
@@ -1726,6 +1793,11 @@
     "clear_selection": "Clear selection (Esc)"
   },
   "backup_flow": {
+    "storage_node": "Backup storage node",
+    "storage_off": "No storage configured",
+    "storage_off_hint": "Configure a server or folder, or export a local archive below.",
+    "configure_node": "Configure storage",
+    "local_archive": "Password and local archives",
     "password_notice": "Pebrel keeps this password in memory only for the current run and never writes it to disk. You will be asked again for the first backup after restarting. If you forget it, existing backups cannot be unlocked.",
     "connect_provider": "Connect {provider}",
     "address_label": "Address",
@@ -1959,14 +2031,17 @@
       "skipped": "{count} listings could not be read and are hidden.",
       "retry": "Retry",
       "install": "Install",
-      "installing": "Installing…",
+      "installing": "Verifying and installing…",
+      "downloading": "Downloading {percent}%",
+      "preview_loading": "Loading preview…",
+      "previewing": "Previewing",
       "installed": "Installed",
       "select": "Preview",
       "install_version": "Install {version}",
       "author": "by {author}",
       "download_size": "{size} download",
       "no_preview": "No preview",
-      "notice": "From the pebrel-community/themes catalog. Downloads are checked against the catalog's SHA-256 and added to your library without being applied.",
+      "notice": "Themes from pebrel-community/themes. Install to preview, then choose Use this theme.",
       "added": "{name} was added to your library. Preview it here, then choose Use this theme.",
       "install_failed": "Could not install {name}: {error}",
       "error": {

@@ -80,11 +80,11 @@
 </p>
 
 <p align="center">
-  <a href="extra/community/wechat-group-2026-11-11.jpg"><img src="extra/community/wechat-group-2026-11-11.jpg" alt="Pebrel の WeChat グループの QR コード（2026 年 11 月 11 日以降は無効）" width="300" /></a>
+  <a href="extra/community/wechat-group-2026-11-13.png"><img src="extra/community/wechat-group-2026-11-13.png" alt="Pebrel の WeChat グループの QR コード" width="300" /></a>
 </p>
 
 <p align="center">
-  2026 年 11 月 11 日より前に WeChat でスキャンして参加してください。画像をクリックすると原寸で表示されます。
+  WeChat でスキャンして参加してください。画像をクリックすると原寸で表示されます。
 </p>
 
 ## ひとつのワークスペース
@@ -171,6 +171,8 @@ SSH のエイリアス、WSL のディストリビューション、そして `c
 - SFTP の閲覧、アップロードとダウンロード、フォルダーの転送、進捗表示、キャンセル。
 - ターミナルと並べて使える、ローカルファイルの閲覧と Git の操作。
 - 複製した WSL や SSH のタブは、既知の作業ディレクトリを引き継ぎます。
+- ホストライブラリで `serial:COM3,115200,8N1` や `serial:/dev/ttyUSB0,9600,7E2`
+  などのアドレスを保存し、開くとシリアルポートに接続するターミナルペインが表示されます。
 
 <p align="center">
   <img src="docs/screenshots/ssh.gif" alt="ネイティブの SSH セッション" width="1040" />

@@ -15,6 +15,53 @@
 use gpui::App;
 use std::path::Path;
 
+impl super::NebulaWorkspace {
+    /// 把一份冻结的会话 launch 还原为一次 GPUI PTY 启动。逐 pane 选择
+    /// 与旧快照回退由 session_recovery 统一负责。
+    pub(super) fn terminal_launch_from_session(
+        launch: &crate::session::LaunchSession,
+        cwd: Option<std::path::PathBuf>,
+    ) -> crate::gpui_shell::terminal::view::TerminalLaunch {
+        use crate::gpui_shell::terminal::view::TerminalLaunch;
+        use crate::session::LaunchSession;
+
+        match launch {
+            LaunchSession::Default => TerminalLaunch::Local { cwd, shell: None, shell_name: None },
+            LaunchSession::Command { name, program, args } => TerminalLaunch::Command {
+                cwd,
+                name: name.clone(),
+                shell: nebula_terminal::tty::Shell::new(program.clone(), args.clone()),
+            },
+            LaunchSession::Shell { name, program, args } => TerminalLaunch::Local {
+                cwd,
+                shell: Some(nebula_terminal::tty::Shell::new(program.clone(), args.clone())),
+                shell_name: Some(name.clone()),
+            },
+            LaunchSession::Profile { name, command, args, cwd: profile_cwd, shell_id } => {
+                let profile = crate::config::ui_config::Profile {
+                    name: name.clone(),
+                    command: command.clone(),
+                    args: args.clone(),
+                    cwd: profile_directory(command, profile_cwd.as_deref()),
+                    shell_id: shell_id.clone(),
+                    terminal_profile_id: None,
+                };
+                TerminalLaunch::Local {
+                    cwd: profile.cwd.clone().or(cwd),
+                    shell: Some(profile_shell(&profile)),
+                    shell_name: profile.shell_id.clone().or_else(|| Some(profile.name.clone())),
+                }
+            },
+            LaunchSession::Ssh { host } => {
+                TerminalLaunch::Ssh { destination: host.clone(), cwd: None, resume_target: None }
+            },
+            LaunchSession::Serial { destination } => {
+                TerminalLaunch::Serial { destination: destination.clone() }
+            },
+        }
+    }
+}
+
 /// Resolve one explicit request, applying its directory only to the launch snapshot.
 pub(super) fn resolve_shell_at(
     shell_id: &str,
@@ -28,6 +75,16 @@ pub(super) fn at_explicit_directory(
     cwd: Option<&Path>,
 ) -> crate::session::LaunchSession {
     let Some(cwd) = cwd else { return launch };
+    if let crate::session::LaunchSession::Command { program, args, .. } = &mut launch {
+        if crate::platform::launch_directory::is_wsl_program(program)
+            && let Some(directory) = crate::platform::launch_directory::wsl_argument(cwd)
+            && let Some(updated) =
+                crate::shell_detect::wsl_literal_args_in_directory(program, args, &directory)
+        {
+            *args = updated;
+        }
+        return launch;
+    }
     let (program, args) = match &mut launch {
         crate::session::LaunchSession::Profile { command, args, cwd: saved_cwd, .. } => {
             *saved_cwd = Some(cwd.to_string_lossy().into_owned());
@@ -120,6 +177,7 @@ pub(crate) fn startup_shell(shell_id: Option<String>) -> Option<nebula_terminal:
         .unwrap_or(crate::session::LaunchSession::Default);
     let shell = match super::NebulaWorkspace::terminal_launch_from_session(&launch, None) {
         TerminalLaunch::Local { shell, .. } => shell,
+        TerminalLaunch::Command { shell, .. } => Some(shell),
         TerminalLaunch::Ssh { .. } | TerminalLaunch::Serial { .. } => return None,
     };
     crate::platform::shell::snapshot_shell(shell)
@@ -140,12 +198,20 @@ pub(crate) fn resolve_shell_id(shell_id: &str) -> Result<crate::session::LaunchS
     if requested.is_empty() {
         return Err("--shell needs a shell id".to_owned());
     }
-    if let Some(detected) = crate::shell_detect::detect_shells()
-        .into_iter()
-        .find(|shell| shell.id.eq_ignore_ascii_case(requested))
-    {
+    if let Some(launch) = resolve_from_snapshot(requested) {
+        return Ok(launch);
+    }
+    crate::shell_detect::refresh_detection();
+    resolve_from_snapshot(requested).ok_or_else(|| {
+        format!("unknown shell id \"{requested}\"; available: {}", shell_id_menu().join(", "))
+    })
+}
+
+/// 一次快照内的解析链：已安装 shell → 导入 profile → WSL 合成兜底。
+fn resolve_from_snapshot(requested: &str) -> Option<crate::session::LaunchSession> {
+    if let Some(detected) = crate::shell_detect::detected_id_in_snapshot(requested) {
         let shell = detected.shell();
-        return Ok(crate::session::LaunchSession::Shell {
+        return Some(crate::session::LaunchSession::Shell {
             name: detected.name,
             program: shell.program().to_owned(),
             args: shell.args().to_vec(),
@@ -155,12 +221,9 @@ pub(crate) fn resolve_shell_id(shell_id: &str) -> Result<crate::session::LaunchS
         .ok()
         .and_then(|store| profile_launch_for_id(store.as_config_profiles(), requested))
     {
-        return Ok(launch);
+        return Some(launch);
     }
-    if let Some(launch) = wsl_launch_for_id(requested) {
-        return Ok(launch);
-    }
-    Err(format!("unknown shell id \"{requested}\"; available: {}", shell_id_menu().join(", ")))
+    wsl_launch_for_id(requested)
 }
 
 // Imported profile ids are opaque and may include case-sensitive directory names.
@@ -235,6 +298,20 @@ fn wsl_launch_args(shell_id: &str) -> Option<(String, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
+
+    /// 快照落空时必须重扫一次再报错：运行期新装的 shell 不能因为旧快照被拒。
+    #[test]
+    fn unknown_id_rescans_detection_before_failing() {
+        // 先把快照建好，保证下面第一次查找不会自己触发扫描。
+        crate::shell_detect::refresh_detection();
+        crate::shell_detect::detection_probe::start();
+        assert!(super::resolve_shell_id("no-such-shell-is-installed").is_err());
+        assert_eq!(
+            crate::shell_detect::detection_probe::stop(),
+            1,
+            "a snapshot miss must re-run discovery exactly once"
+        );
+    }
 
     #[test]
     fn profile_ids_preserve_case_sensitive_directory_identity() {

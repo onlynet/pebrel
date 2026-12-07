@@ -31,6 +31,17 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::start(pane_id, spawn_grid, launch, None, window, cx)
+    }
+
+    pub(in crate::gpui_shell) fn start(
+        pane_id: u64,
+        spawn_grid: (u16, u16),
+        launch: TerminalLaunch,
+        scrollback: Option<&mut Option<nebula_terminal::term::grid_content::Scrollback>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         crate::gpui_shell::font_loading::ensure_selected(cx);
         // 字体、调色板与终端启动配置来自用户配置（nebula.toml +
         // nebula_settings.txt，bootstrap 时装载为全局 Settings）。
@@ -44,7 +55,6 @@ impl TerminalView {
             palette,
             term_config,
             copy_on_select,
-            shell,
         ) = match cx.try_global::<Settings>() {
             Some(settings) => (
                 [
@@ -61,14 +71,6 @@ impl TerminalView {
                 Arc::new(settings.palette.clone()),
                 settings.term_config(),
                 settings.copy_on_select,
-                // 设置选定的默认 shell（旧壳 default_shell_launch 同径：
-                // resolve 失败或 PTY 集成 id 落回引擎默认）。WSL id 在
-                // 这里换上 bash 集成注入，cwd/git 分支经 NEBULA| 标题回流。
-                settings
-                    .shell_id
-                    .as_deref()
-                    .and_then(crate::shell_detect::resolve_id)
-                    .map(|detected| detected.shell()),
             ),
             None => (
                 std::array::from_fn(|_| REQUIRED_FONT_FAMILY.to_owned()),
@@ -81,7 +83,6 @@ impl TerminalView {
                 nebula_terminal::term::Config::default(),
                 // 旧壳的出厂默认即开。
                 true,
-                None,
             ),
         };
         let ligatures =
@@ -97,7 +98,7 @@ impl TerminalView {
             cell_height: (line_h.as_f32() * scale).round().max(1.0) as u16,
         };
         let mut initial_cwd = match &launch {
-            TerminalLaunch::Local { cwd, .. } => {
+            TerminalLaunch::Local { cwd, .. } | TerminalLaunch::Command { cwd, .. } => {
                 cwd.as_ref().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
             },
             TerminalLaunch::Ssh { destination, cwd, .. } => {
@@ -119,17 +120,38 @@ impl TerminalView {
             session_launch,
             spawned,
         ) = match launch {
-            TerminalLaunch::Local { cwd, shell: launch_shell, shell_name } => {
+            local @ (TerminalLaunch::Local { .. } | TerminalLaunch::Command { .. }) => {
+                let (cwd, launch_shell, shell_name, literal) = match local {
+                    TerminalLaunch::Command { cwd, name, shell } => {
+                        (cwd, Some(shell), Some(name), true)
+                    },
+                    TerminalLaunch::Local { cwd, shell, shell_name } => {
+                        (cwd, shell, shell_name, false)
+                    },
+                    _ => unreachable!(),
+                };
                 // 显式 launch（会话恢复/创建时冻结）优先；只有旧会话没有
                 // 身份时才回退当前设置。这正是共享 v4 的 Default 语义。
-                let effective = launch_shell.or(shell);
-                startup_intro = accepts_startup_intro(effective.as_ref());
+                let effective = launch_shell.or_else(|| {
+                    cx.try_global::<Settings>()
+                        .and_then(|settings| settings.shell_id.as_deref())
+                        .and_then(crate::shell_detect::resolve_id)
+                        .map(|detected| detected.shell())
+                });
+                startup_intro =
+                    !literal && scrollback.is_none() && accepts_startup_intro(effective.as_ref());
                 let snapshot_shell = crate::platform::shell::snapshot_shell(effective.clone());
                 // The WSL distribution is resolved once, at spawn, and pinned into
                 // the spawn while `session_launch` stays as configured.
-                let wsl_distro = snapshot_shell.as_ref().and_then(|shell| {
-                    crate::shell_detect::wsl_spawn_distro(shell.program(), shell.args())
-                });
+                let wsl_distro = snapshot_shell
+                    .as_ref()
+                    .filter(|shell| {
+                        !literal
+                            || crate::platform::launch_directory::is_wsl_program(shell.program())
+                    })
+                    .and_then(|shell| {
+                        crate::shell_detect::wsl_spawn_distro(shell.program(), shell.args())
+                    });
                 let spawn_shell = crate::shell_detect::spawn_shell(
                     effective,
                     snapshot_shell.as_ref(),
@@ -141,18 +163,37 @@ impl TerminalView {
                 let suggest_env = spawn_shell
                     .as_ref()
                     .map(|shell| {
-                        crate::completion_context::launch_environment(shell.program(), shell.args())
+                        if literal {
+                            crate::completion_context::literal_launch_environment(
+                                shell.program(),
+                                shell.args(),
+                            )
+                        } else {
+                            crate::completion_context::launch_environment(
+                                shell.program(),
+                                shell.args(),
+                            )
+                        }
                     })
                     .unwrap_or_default();
-                let session_launch = snapshot_shell.as_ref().map_or(
-                    crate::session::LaunchSession::Default,
-                    |shell| crate::session::LaunchSession::Shell {
-                        name: shell_name.clone().unwrap_or_else(|| shell.program().to_owned()),
+                let options = session::local_options(spawn_shell, pane_id, cwd, literal);
+                let session_launch = if literal {
+                    let shell = options.shell.as_ref().expect("explicit program");
+                    crate::session::LaunchSession::Command {
+                        name: shell_name.clone().expect("explicit command name"),
                         program: shell.program().to_owned(),
                         args: shell.args().to_vec(),
-                    },
-                );
-                let options = session::local_options(spawn_shell, pane_id, cwd);
+                    }
+                } else {
+                    snapshot_shell.as_ref().map_or(
+                        crate::session::LaunchSession::Default,
+                        |shell| crate::session::LaunchSession::Shell {
+                            name: shell_name.clone().unwrap_or_else(|| shell.program().to_owned()),
+                            program: shell.program().to_owned(),
+                            args: shell.args().to_vec(),
+                        },
+                    )
+                };
                 if let Some(cwd) = &options.working_directory {
                     initial_cwd = cwd.to_string_lossy().into_owned();
                 }
@@ -161,8 +202,13 @@ impl TerminalView {
                     .as_ref()
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let exec_context = crate::runtime_exec::PaneExecContext::from_pty_options(&options);
-                let spawned = session::spawn(initial, term_config, options);
+                let exec_context = if literal {
+                    crate::runtime_exec::PaneExecContext::from_literal_pty_options(&options)
+                } else {
+                    crate::runtime_exec::PaneExecContext::from_pty_options(&options)
+                };
+                let spawned =
+                    session::spawn_with_scrollback(initial, term_config, options, scrollback);
                 if spawned.is_ok()
                     && let Some(cwd) = history_cwd
                 {
@@ -206,6 +252,9 @@ impl TerminalView {
                 session::spawn_serial(&destination, initial, term_config),
             ),
         };
+        let shell_artwork = exec_context.as_ref().and_then(|context| {
+            super::tab_identity::shell_artwork(context, intro_shell_name.as_deref())
+        });
         let is_ssh = ssh_destination.is_some();
         let (session, error) = match spawned {
             Ok((session, rx, stage_rx)) => {
@@ -340,6 +389,8 @@ impl TerminalView {
             command_running_disproved: false,
             interactive_login: false,
             command_started: None,
+            runtime_submit_sent_at: None,
+            command_child_observed: false,
             last_process_probe: None,
             activity_probe_pending: false,
             prompt_process_probe: None,
@@ -357,13 +408,18 @@ impl TerminalView {
             progress: crate::taskbar::TaskProgress::None,
             pending_runtime_submit: None,
             pending_shell_command: None,
+            pending_shell_command_epoch: 0,
             recovery: startup_command::SessionRecovery::default(),
             session_launch,
+            shell_artwork,
             inline_images: super::super::inline_image::InlineImageStore::default(),
             image_paste: image_paste::ImagePasteState::default(),
             native_clipboard: native_clipboard::NativeClipboard::default(),
             shell_pointer: shell_pointer::Pointer::default(),
             path_drop: path_drop::PathDropState::default(),
+            ssh_host_icon: ssh_destination
+                .as_ref()
+                .map(|_| crate::display::ui::os_icons::resolve(None)),
             ssh_destination,
             port_forwards: Vec::new(),
             port_forward_task: None,
@@ -376,11 +432,13 @@ impl TerminalView {
             ai_session: None,
             ai_session_probe_pending: false,
             ai_session_from_probe: false,
+            active_codex_profile: None,
             ai_session_probe_epoch: 0,
             last_ai_session_probe: None,
             error,
             exited: None,
             retain_failed_session: false,
+            hold_on_exit: false,
             scrollbar_drag: None,
             scrollbar_hovered: false,
             scrollbar_visibility: cx
@@ -418,6 +476,8 @@ impl TerminalView {
             cursor_pane_focused,
             output_visible: true,
             last_output_frame: None,
+            sleep_idle_since: std::time::Instant::now(),
+            power_shell_sleep_epoch: None,
             output_trailing_frame: None,
             _cursor_blink_subscriptions: cursor_blink_subscriptions,
             default_cursor_style,

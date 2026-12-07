@@ -80,11 +80,11 @@
 </p>
 
 <p align="center">
-  <a href="extra/community/wechat-group-2026-11-11.jpg"><img src="extra/community/wechat-group-2026-11-11.jpg" alt="Pebrel 微信交流群二维码，2026 年 11 月 11 日前有效" width="300" /></a>
+  <a href="extra/community/wechat-group-2026-11-13.png"><img src="extra/community/wechat-group-2026-11-13.png" alt="Pebrel 微信交流群二维码" width="300" /></a>
 </p>
 
 <p align="center">
-  微信扫码加入，2026 年 11 月 11 日前有效。点击图片可查看原图。
+  微信扫码加入。点击图片可查看原图。
 </p>
 
 ## 一个工作区
@@ -158,6 +158,8 @@ Tab 打开列表，再次按 Tab 轮换候选，Enter 插入选中项但不执�
 - SFTP 文件浏览、上传下载、文件夹传输、进度显示与取消。
 - 在终端旁浏览本地文件并执行 Git 操作。
 - 复制 WSL 与 SSH 标签时保留已知工作目录。
+- 在主机页保存 `serial:COM3,115200,8N1` 或 `serial:/dev/ttyUSB0,9600,7E2`
+  这样的地址，再打开保存的条目即可连接串口终端。
 
 <p align="center">
   <img src="docs/screenshots/ssh.gif" alt="原生 SSH 会话" width="1040" />
@@ -169,8 +171,10 @@ Tab 打开列表，再次按 Tab 轮换候选，Enter 插入选中项但不执�
 - 通知跟随来源窗格，点击即可返回对应终端。
 - 已捕获的 Claude Code 与 Codex 回答可在阅读器中打开，支持 Markdown、公式、原文和本地图片预览。
   阅读器控件与提示随所选语言显示；复制原文保留完整回答。详见[阅读器语言说明](docs/answer-reader-language.md)。
-- 剪贴板图片会保存为 PNG，并把路径插入本地、WSL 或 SSH 会话。终端内直接显示图片需要 CLI
-  输出受支持的 OSC 1337 协议；附件缩略图取决于 CLI 自身。
+- 剪贴板图片会保存为 PNG，并把路径插入本地、WSL 或 SSH 会话。每个窗格最多保留
+  128 MiB 的粘贴图片。Pebrel 确认接收命令或 Agent 回合已结束后，会再保留两分钟才
+  清理。关闭窗格会删除它暂存的本地图片；需要长期引用时请先另存。终端内的图片显示
+  和附件缩略图取决于 CLI 的支持。
 
 <p align="center">
   <img src="docs/screenshots/ai-sidebar.png" alt="AI 活动侧栏" width="300" />

@@ -2,6 +2,15 @@ use super::*;
 
 impl SettingsPane {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_window_activation(window, |pane, window, cx| {
+            if !window.is_window_active() {
+                pane.set_wallpaper_peek(false, cx);
+                if pane.settings_scroll_drag.take().is_some() {
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         let runtime = RuntimeSettings::load();
         let language = crate::gpui_shell::config::ui_language(cx);
         let mut selects: Vec<(&'static str, SharedSelect, &'static [&'static str])> = Vec::new();
@@ -151,6 +160,13 @@ impl SettingsPane {
             cx,
         );
         add_select(
+            "tab_sleep_minutes",
+            nebula_settings::TabSleep::VALUES,
+            runtime.tab_sleep.settings_value(),
+            window,
+            cx,
+        );
+        add_select(
             "vcs_display",
             &["auto", "git", "svn"],
             runtime.vcs_display.settings_value(),
@@ -272,11 +288,8 @@ impl SettingsPane {
 
         // 与旧壳的默认 Shell 菜单共用检测层：不能在设置页另维护一份两项
         // 白名单，否则 CMD/Nushell/WSL 会出现在新建终端菜单，却无法设为默认。
-        // 选项 = 彩色品牌 PNG（extra/shell-icons，与旧壳设置页/命令面板同
-        // 一批资产）+ 名称，闭态与下拉同源（SelectItem::display_title/render）。
-        let shell_icon_scale = window.scale_factor().max(0.5);
-        let (shell_items, shell_index) =
-            shell_select_items(&shell_current, shell_icon_scale, language);
+        crate::shell_detect::refresh_detection();
+        let (shell_items, shell_index) = shell_select_items(&shell_current, language);
         let shell_select = cx.new(|cx| {
             SelectState::new(shell_items, Some(IndexPath::default().row(shell_index)), window, cx)
         });
@@ -673,6 +686,10 @@ impl SettingsPane {
             runtime,
             launch_at_login: crate::platform::startup::launch_at_login(),
             active_section: 1,
+            active_nav_child: None,
+            nav_scroll: gpui::ScrollHandle::new(),
+            content_scroll: gpui::ScrollHandle::new(),
+            settings_scroll_drag: None,
             agents: agents::AgentSettingsState::new(cx),
             mobile: mobile::MobileState::new(window, cx),
             plugins: plugins::PluginsState::new(),
@@ -715,6 +732,9 @@ impl SettingsPane {
             theme_foreground_picker: theme_foreground::ThemeForegroundState::new(cx),
             opacity_slider,
             wallpaper_opacity_slider,
+            wallpaper_peek: false,
+            wallpaper_peek_changed: false,
+            collapsed_nav_section: None,
             scroll_speed_slider,
             scroll_speed_focus,
             proxy_url_input,
@@ -731,6 +751,7 @@ impl SettingsPane {
             provider_codex_confirm: None,
             ssh_library,
             ssh_hosts: crate::gpui_shell::ssh_hosts::SshHostLists::load(),
+            ssh_icon_refresh: None,
             ssh_username_input,
             ssh_destination_input,
             ssh_port_input,

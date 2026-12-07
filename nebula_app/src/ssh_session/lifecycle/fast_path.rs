@@ -127,6 +127,7 @@ pub(super) async fn open_shell_channel_fast(
     size: WindowSize,
     remote_cwd: Option<&str>,
     target: Option<&super::super::ResumeTarget>,
+    probe: bool,
 ) -> Result<(super::ShellChannel, String), SessionError> {
     let hook_token = super::super::remote_hook_token()?;
     if let Some(root) = cached_root(&acquired.key) {
@@ -176,7 +177,8 @@ pub(super) async fn open_shell_channel_fast(
         "SSH fast-path shell dispatch unavailable for {}; delegating to the upstream prepare path",
         acquired.key
     );
-    let result = super::open_shell_channel(&acquired.session, size, remote_cwd, target).await;
+    let result =
+        super::open_shell_channel(&acquired.session, size, remote_cwd, target, probe).await;
     maybe_verify(acquired, true);
     result
 }

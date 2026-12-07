@@ -119,6 +119,7 @@ class RemoteHooksTests(unittest.TestCase):
                 if pid == 0:
                     os.execv(sys.executable, [sys.executable, str(provider), mode])
                 output = bytearray()
+                waited = 0
                 try:
                     deadline = time.monotonic() + 6
                     while time.monotonic() < deadline:
@@ -132,16 +133,21 @@ class RemoteHooksTests(unittest.TestCase):
                             if not part:
                                 break
                             output.extend(part)
+                    # Linux can close the PTY just before the child becomes waitable.
                     waited, status = os.waitpid(pid, os.WNOHANG)
+                    while not waited and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                        waited, status = os.waitpid(pid, os.WNOHANG)
                     self.assertEqual(waited, pid, "provider did not finish within the PTY budget")
                     self.assertEqual(status, 0, output)
                 finally:
                     os.close(master)
-                    try:
-                        os.kill(pid, 9)
+                    if not waited:
+                        try:
+                            os.kill(pid, 9)
+                        except ProcessLookupError:
+                            pass
                         os.waitpid(pid, 0)
-                    except ProcessLookupError:
-                        pass
                 frames = re.findall(
                     rb"\x1b\]777;nebula-hook;" + TOKEN.encode() + rb";([^\x07]+)\x07", output
                 )
@@ -193,6 +199,20 @@ class RemoteHooksTests(unittest.TestCase):
             preferred.chmod(0o700)
             with patch.dict(os.environ, {"PATH": str(configured)}):
                 self.assertEqual(files.find_program("codex"), str(preferred))
+
+    def test_initial_wsl_codex_launch_is_detected_before_its_config_directory_exists(self):
+        adapter = module("remote_files")
+        binary = self.root / "bin/codex"
+        binary.parent.mkdir()
+        binary.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\"\n")
+        binary.chmod(0o700)
+        with patch.dict(os.environ, {"PATH": str(binary.parent)}):
+            self.assertFalse(adapter.snapshot()["providers"]["codex"])
+            first = adapter.snapshot(detect_codex=True)
+            self.assertTrue(first["providers"]["codex"])
+            self.assertEqual(first["codex_version"], "--version\n")
+            self.assertEqual(first["codex_features"], "features\n")
+        self.assertFalse((self.root / ".codex").exists())
 
     def test_compare_and_swap_does_not_overwrite_concurrent_user_edit(self):
         files = module("remote_files")
@@ -305,6 +325,34 @@ class RemoteHooksTests(unittest.TestCase):
         self.assertEqual(payloads[-1]["hook_event_name"], "Stop")
         self.assertEqual(payloads[-1]["transcript_path"], payloads[0]["transcript_path"])
         self.assertNotIn("last_assistant_message", payloads[-1])
+
+    def test_completion_results_in_oversized_events_use_the_remaining_wire_budget(self):
+        bridge = module("remote_bridge")
+        cases = [
+            ("claude", False, {"hook_event_name": "Stop"}, "last_assistant_message"),
+            ("codex", True, {"hook_event_name": "Stop"}, "last_assistant_message"),
+            ("codex", False, {"type": "agent-turn-complete"}, "last-assistant-message"),
+            ("pi", False, {"kind": "done", "stop_reason": "stop"}, "message"),
+            ("opencode", False, {"kind": "done", "outcome": "failed"}, "message"),
+        ]
+        for source, native, event, key in cases:
+            for copies, fits in [(1, True), (16000, True), (30000, False)]:
+                with self.subTest(source=source, native=native, copies=copies):
+                    answer = "中" * copies
+                    payload = {**event, key: answer, "unused": "z" * 70000}
+                    with patch.object(bridge, "write_terminal") as write:
+                        bridge.send(source, native, "--hooks=full", payload, TOKEN, owner="42:1")
+                    frame = write.call_args.args[0]
+                    envelope = base64.b64decode(frame.split(b";", 3)[3][:-1])
+                    self.assertLessEqual(len(envelope), bridge.MAX_ENVELOPE)
+                    body = json.loads(envelope.split(b"\n", 1)[1])
+                    self.assertNotIn("unused", body)
+                    for field, value in event.items():
+                        self.assertEqual(body[field], value)
+                    if fits:
+                        self.assertEqual(body.get(key), answer)
+                    else:
+                        self.assertNotIn(key, body)
 
     def test_large_pi_events_keep_the_native_file_and_bridge_lifetime(self):
         bridge = module("remote_bridge")

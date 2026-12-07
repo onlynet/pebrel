@@ -6,6 +6,7 @@ use nebula_terminal::event_loop::StreamProcessor;
 use std::sync::mpsc::Receiver;
 
 mod output_hover;
+mod raw_selection;
 
 #[test]
 #[ignore = "requires a native desktop and isolated PEBREL_READING_QA_DIR/config and source"]
@@ -168,6 +169,44 @@ fn ordinary_cat_uses_native_layout_and_keeps_following_prompt(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn native_git_progress_keeps_large_font_phases_on_separate_rows(cx: &mut TestAppContext) {
+    use nebula_terminal::inline_content::Packet;
+    let (view, mut cx, _, proxy) = open(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().font_size_px = 22.0);
+    view.update(&mut cx, |view, cx| view.apply_settings(cx));
+    let source = "remote: Enumerating objects: 120, done.\nremote: Counting objects: 100% (120/120), done.\nremote: Compressing objects: 100% (80/80), done.\nReceiving objects: 100% (120/120), 1.20 MiB | 2.00 MiB/s, done.\nResolving deltas: 100% (60/60), done.\n";
+    let wire = format!(
+        "{}\r\n{}{}",
+        Packet::Begin {
+            wire_id: 96,
+            rows: 2,
+            mime: "text/x-git-progress".into(),
+            title: "git clone".into()
+        }
+        .encode(),
+        Packet::AppendStderr { wire_id: 96, text: source.into() }.encode(),
+        Packet::End { wire_id: 96, code: 0 }.encode(),
+    );
+    feed(&view, &mut cx, &proxy, wire.as_bytes());
+    for width in [900.0, 520.0] {
+        cx.simulate_resize(gpui::size(px(width), px(600.0)));
+        for _ in 0..5 {
+            draw(&mut cx);
+        }
+        let line_height = view.read_with(&cx, |view, _| view.line_height);
+        let first = cx.debug_bounds("native-git-phase-0").expect("first Git phase");
+        let second = cx.debug_bounds("native-git-phase-1").expect("second Git phase");
+        let label = cx.debug_bounds("native-git-phase-name-0").unwrap();
+        assert!(first.size.height >= line_height);
+        assert!(second.top() >= first.bottom());
+        assert!(
+            label.top() >= first.top() && label.bottom() <= first.bottom(),
+            "phase name must remain on one row at {width}px"
+        );
+    }
+}
+
+#[gpui::test]
 fn native_result_compact_hover_tools_and_copy_feedback(cx: &mut TestAppContext) {
     use nebula_terminal::inline_content::Packet;
     let (view, mut cx, receiver, proxy) = open(cx);
@@ -237,6 +276,66 @@ fn native_result_compact_hover_tools_and_copy_feedback(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("escape");
     draw(&mut cx);
     assert!(cx.debug_bounds("native-result-tools").is_none());
+    assert!(input(&receiver).is_empty());
+}
+
+#[gpui::test]
+fn native_result_empty_stderr_keeps_stream_controls_and_clipboard(cx: &mut TestAppContext) {
+    use nebula_terminal::inline_content::Packet;
+    let (view, mut cx, receiver, proxy) = open(cx);
+    let source = "git output on stdout\n";
+    let wire = format!(
+        "{}\r\n{}\r\n{}{}",
+        Packet::Begin {
+            wire_id: 91,
+            rows: 16,
+            mime: "text/x-git-progress".into(),
+            title: "git output".into(),
+        }
+        .encode(),
+        Packet::Place { wire_id: 91, row: 1 }.encode(),
+        Packet::Append { wire_id: 91, text: source.into() }.encode(),
+        Packet::End { wire_id: 91, code: 0 }.encode()
+    );
+    feed(&view, &mut cx, &proxy, wire.as_bytes());
+    draw(&mut cx);
+
+    let hover_result = |cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds("native-result").unwrap();
+        cx.simulate_mouse_move(
+            bounds.origin + point(px(10.0), px(5.0)),
+            None,
+            Modifiers::default(),
+        );
+        draw(cx);
+    };
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        draw(cx);
+    };
+    hover_result(&mut cx);
+    click(&mut cx, "native-result-raw");
+    click(&mut cx, "native-result-stderr");
+    draw(&mut cx);
+    let body = cx.debug_bounds("native-result-raw-content").unwrap();
+    assert!(body.size.height > px(0.0), "empty stderr must stay visible");
+
+    // Re-enter the result after the layout shrinks; recovery cannot depend on
+    // the mouse still hovering the toolbar at its previous position.
+    cx.simulate_mouse_move(point(px(0.0), px(0.0)), None, Modifiers::default());
+    draw(&mut cx);
+    hover_result(&mut cx);
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep this".into()));
+    });
+    click(&mut cx, "native-result-copy");
+    assert_eq!(clipboard(&mut cx).as_deref(), Some("keep this"));
+
+    click(&mut cx, "native-result-stdout");
+    hover_result(&mut cx);
+    click(&mut cx, "native-result-copy");
+    assert_eq!(clipboard(&mut cx).as_deref(), Some(source));
     assert!(input(&receiver).is_empty());
 }
 

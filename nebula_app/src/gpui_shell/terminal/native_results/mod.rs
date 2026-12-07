@@ -28,6 +28,7 @@ mod diff;
 mod fold;
 mod json;
 mod markdown;
+mod raw;
 mod table;
 mod tools;
 mod viewport;
@@ -117,6 +118,7 @@ pub(super) struct NativeResult {
     raw: model::RawText,
     stderr: model::RawText,
     raw_stderr: bool,
+    raw_rows: raw::RawRows,
     status: Status,
     raw_mode: bool,
     markdown: Entity<TextViewState>,
@@ -206,6 +208,7 @@ impl NativeResult {
             raw: model::RawText::default(),
             stderr: model::RawText::default(),
             raw_stderr: false,
+            raw_rows: raw::RawRows::default(),
             status: Status::Receiving,
             raw_mode: false,
             markdown: cx.new(|cx| TextViewState::markdown("", cx)),
@@ -245,6 +248,7 @@ impl NativeResult {
         if self.status == Status::Evicted {
             self.raw = model::RawText::default();
             self.stderr = model::RawText::default();
+            self.raw_rows = raw::RawRows::default();
             self.table = None;
             self.table_layout = table::Layout::default();
             self.code_blocks.clear();
@@ -364,36 +368,16 @@ impl NativeResult {
         }));
     }
 
-    fn raw_element(&self, _: &mut Context<'_, Self>) -> AnyElement {
-        let raw = self.selected_raw();
-        let first = (self.visible_top / self.row_height.as_f32()).floor() as usize;
-        let last = ((self.visible_top + self.visible_height) / self.row_height.as_f32()).ceil()
-            as usize
-            + 2;
-        div()
-            .debug_selector(|| "native-result-raw-content".into())
-            .relative()
-            .w_full()
-            .h(self.row_height * raw.lines.len() as f32)
-            .children((first.saturating_sub(2)..last.min(raw.lines.len())).map(|index| {
-                div()
-                    .absolute()
-                    .top(self.row_height * index as f32)
-                    .h(self.row_height)
-                    .px_2()
-                    .font_family(self.font_family.clone())
-                    .whitespace_nowrap()
-                    .child(raw.text[raw.lines[index].clone()].to_owned())
-            }))
-            .into_any_element()
-    }
-
     fn selected_raw(&self) -> &model::RawText {
         if self.raw_stderr { &self.stderr } else { &self.raw }
     }
 
+    fn can_copy_source(&self) -> bool {
+        self.status != Status::Evicted && !self.selected_raw().text.is_empty()
+    }
+
     fn copy_source(&mut self, cx: &mut Context<'_, Self>) {
-        if self.status == Status::Evicted {
+        if !self.can_copy_source() {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(self.selected_raw().text.clone()));
@@ -420,11 +404,11 @@ impl NativeResult {
                 .map_or(phase.detail.as_str(), |(_, detail)| detail.trim());
             let item = div()
                 .id(("native-git-phase", index))
-                .debug_selector(|| "native-git-phase".into())
+                .debug_selector(move || format!("native-git-phase-{index}"))
                 .flex()
                 .items_center()
                 .gap(px(12.0))
-                .h(px(29.0))
+                .h(self.row_height.max(px(29.0)))
                 .flex_shrink_0()
                 .min_w_0()
                 .rounded(px(5.0))
@@ -442,10 +426,11 @@ impl NativeResult {
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("native-git-phase-name-{index}"))
                         .w(relative(0.28))
                         .min_w(px(100.0))
                         .flex_shrink_0()
-                        .text_ellipsis()
+                        .truncate()
                         .text_color(if complete {
                             cx.theme().muted_foreground
                         } else {
@@ -492,7 +477,7 @@ impl NativeResult {
                         .flex_1()
                         .min_w_0()
                         .text_size(px(12.0))
-                        .text_ellipsis()
+                        .truncate()
                         .text_color(cx.theme().muted_foreground)
                         .child(detail.to_owned()),
                 );
@@ -503,7 +488,7 @@ impl NativeResult {
                 div()
                     .h(self.row_height)
                     .flex_shrink_0()
-                    .text_ellipsis()
+                    .truncate()
                     .text_color(if line.starts_with("fatal:") || line.starts_with("error:") {
                         cx.theme().danger
                     } else {
@@ -632,6 +617,14 @@ impl Render for NativeResult {
                 cx.stop_propagation();
             }))
             .key_context("PebrelNativeResult")
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, window, cx| {
+                if let Some(selected) = this.selected_raw_fragment(window, cx) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                    cx.stop_propagation();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if super::keymap::is_native_window_shortcut(&event.keystroke) {
                     return;
@@ -639,7 +632,8 @@ impl Render for NativeResult {
                 if this.focus.is_focused(window) && event.keystroke.key == "c"
                     && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
                 {
-                    let selected = window.selected_text(cx);
+                    let selected = this.selected_raw_fragment(window, cx)
+                        .unwrap_or_else(|| window.selected_text(cx));
                     if selected.is_empty() {
                         this.copy_source(cx);
                     } else {

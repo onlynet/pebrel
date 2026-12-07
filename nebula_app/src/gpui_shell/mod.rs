@@ -92,6 +92,7 @@ pub fn run_shell(
     shell_id: Option<String>,
     config_file: Option<std::path::PathBuf>,
     launched_at_login: bool,
+    hold: bool,
 ) {
     if crate::platform::CAPABILITIES.self_update_install {
         match crate::update_download::handoff::installation_in_progress() {
@@ -126,7 +127,12 @@ pub fn run_shell(
             ),
             command: initial_command.clone(),
             shell_id: shell_id.clone(),
-            update_restore: (initial_command.is_none() && shell_id.is_none())
+            hold,
+            activate_only: initial_cwd.is_none()
+                && initial_command.is_none()
+                && shell_id.is_none()
+                && !hold,
+            update_restore: (initial_command.is_none() && shell_id.is_none() && !hold)
                 .then(crate::update_download::handoff::pending_restore_path)
                 .flatten(),
         };
@@ -197,6 +203,7 @@ pub fn run_shell(
     );
     if runtime_server.is_none()
         && initial_command.is_none()
+        && !hold
         && !crate::platform::elevation::requires_isolation()
     {
         // 与另一份进程同时启动时，对方可能已经拿到 owner lock、但尚未来得及
@@ -239,6 +246,8 @@ pub fn run_shell(
     let _acrylic = crate::platform::acrylic::RunGuard::default();
     let _ai_config_guard = crate::ai_hook::spawn_config_guard();
     // 驻留由工作区持有隐藏窗口；真正关闭最后窗口时统一退出并回收服务。
+    #[cfg(windows)]
+    crate::app_icon::windows::prepare();
     let application = gpui_platform::application()
         .with_assets(NebulaAssets)
         .with_quit_mode(gpui::QuitMode::LastWindowClosed);
@@ -250,10 +259,13 @@ pub fn run_shell(
         // GPUI is the only event loop in `--gpui` mode, so it owns the same
         // per-process hook pipe before the first TerminalView spawns.
         let ai_events = crate::ai_hook::spawn_gpui_server();
+        crate::platform::observe_reduced_motion(cx);
         init(cx, startup_window);
+        crate::app_icon::observe_settings(cx);
         if initial_cwd.is_some()
             || initial_command.is_some()
             || shell_id.is_some()
+            || hold
             || crate::platform::elevation::requires_isolation()
             || !crate::platform::startup::start_hidden(
                 &nebula_settings::RuntimeSettings::load(),
@@ -271,18 +283,22 @@ pub fn run_shell(
             initial_command,
             shell_id,
             launched_at_login,
+            hold,
         );
     });
     crate::tray::shutdown();
     crate::ai_hook::shutdown();
+    crate::directory_history::shutdown();
 }
 
 /// 组件库/主题/快捷键/用户配置的一次性初始化。
 fn init(cx: &mut App, startup_window: config::StartupWindow) {
+    // Keep the renderer and chrome on the same startup preferences.
+    let runtime = nebula_settings::RuntimeSettings::load();
     crate::platform::acrylic::init(cx);
     // 图标字库独立注册，系统正文无需为提示符和界面图标加载完整 Maple。
     register_bundled_fonts(cx);
-    typography::init(cx);
+    typography::init(cx, runtime.text_antialiasing);
 
     // 组件库必须只初始化一次，否则全局 action、菜单和主题状态会重复注册。
     gpui_component::init(cx);
@@ -296,7 +312,6 @@ fn init(cx: &mut App, startup_window: config::StartupWindow) {
     // Read one runtime snapshot before installing any renderer. The resolved
     // custom theme, terminal palette and chrome therefore start from the same
     // immutable value and cannot diverge during bootstrap.
-    let runtime = nebula_settings::RuntimeSettings::load();
     let theme = theme::resolve_theme_name(
         runtime.theme,
         runtime.follow_system_theme,
@@ -354,6 +369,7 @@ fn open_main_window(
     initial_command: Option<crate::config::ui_config::Program>,
     shell_id: Option<String>,
     launched_at_login: bool,
+    hold: bool,
 ) {
     workspace::windowing::initialize(cx, runtime_hub);
     workspace::windowing::open_initial_window(
@@ -364,6 +380,7 @@ fn open_main_window(
         initial_command,
         shell_id,
         launched_at_login,
+        hold,
     );
 }
 
@@ -461,14 +478,13 @@ pub(crate) fn apply_app_icon(variant: nebula_settings::AppIconName, cx: &mut App
     }
     crate::tray::refresh_app_icon();
     #[cfg(windows)]
-    crate::app_icon::windows::refresh_pinned(variant);
-    #[cfg(windows)]
-    cx.defer(|cx| {
+    cx.defer(move |cx| {
         for handle in cx.windows() {
             if let Err(error) = handle.update(cx, |_, window, _| set_native_window_icon(window)) {
                 log::warn!("failed to update window icon: {error}");
             }
         }
+        crate::app_icon::windows::refresh_pinned(variant);
     });
     cx.refresh_windows();
 }

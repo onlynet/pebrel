@@ -829,7 +829,6 @@ impl NebulaWorkspace {
         branch: &Option<SharedString>,
         tabs: usize,
         collapsed: bool,
-        window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
@@ -965,7 +964,7 @@ impl NebulaWorkspace {
             // 继承的是 Root 主题字体。
             .when_some(branch.as_ref(), |row, branch| {
                 let branch_truncated = tab_presentation::text_line_width(
-                    window.text_system(),
+                    cx.text_system(),
                     branch,
                     gpui::font(theme.font_family.clone()),
                     px(label_px * SIDEBAR_TAG_SCALE),

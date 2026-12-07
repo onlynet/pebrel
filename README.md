@@ -80,11 +80,11 @@ For business cooperation or sponsorship, contact: [fickleheartedkeys@163.com](ma
 </p>
 
 <p align="center">
-  <a href="extra/community/wechat-group-2026-11-11.jpg"><img src="extra/community/wechat-group-2026-11-11.jpg" alt="QR code for the Pebrel WeChat group, valid before November 11, 2026" width="300" /></a>
+  <a href="extra/community/wechat-group-2026-11-13.png"><img src="extra/community/wechat-group-2026-11-13.png" alt="QR code for the Pebrel WeChat group" width="300" /></a>
 </p>
 
 <p align="center">
-  Scan with WeChat to join. Valid before November 11, 2026. Click the image to view full size.
+  Scan with WeChat to join. Click the image to view full size.
 </p>
 
 ## One Workspace
@@ -177,6 +177,9 @@ discover candidates from the current environment without matching prior commands
 - SFTP browsing, uploads and downloads, folder transfers, progress, and cancellation.
 - Local file browsing and Git actions alongside your terminals.
 - Duplicated WSL and SSH tabs retain their known working directory.
+- Open a serial port as a desktop terminal pane. Save an address such as
+  `serial:COM3,115200,8N1` or `serial:/dev/ttyUSB0,9600,7E2` in the host library,
+  then open the saved entry.
 
 <p align="center">
   <img src="docs/screenshots/ssh.gif" alt="Native SSH session" width="1040" />
@@ -192,8 +195,11 @@ discover candidates from the current environment without matching prior commands
   selected language; Copy source preserves the complete original answer. See
   [reader language behavior](docs/answer-reader-language.md).
 - Clipboard images are saved as PNG files and their paths inserted into local,
-  WSL, or SSH sessions. Inline terminal images require the CLI to emit the supported
-  OSC 1337 protocol; image attachment previews depend on the CLI itself.
+  WSL, or SSH sessions. Each pane can retain up to 128 MiB. When Pebrel confirms
+  the receiving command or Agent turn has finished, it keeps the files for two
+  more minutes before cleanup. Closing a pane removes its local temporary PNGs;
+  save a copy elsewhere to keep using a file. Inline terminal images and
+  attachment thumbnails depend on support in the CLI.
 
 <p align="center">
   <img src="docs/screenshots/ai-sidebar.png" alt="AI activity sidebar" width="300" />

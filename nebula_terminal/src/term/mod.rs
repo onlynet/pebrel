@@ -28,9 +28,11 @@ use crate::vte::ansi::{
 pub mod cell;
 mod clear;
 pub mod color;
+mod cursor_address;
 mod damage;
-mod grid_content;
+pub mod grid_content;
 mod inline_image;
+mod sixel;
 pub(crate) use inline_image::PendingImage;
 mod input;
 mod keyboard;
@@ -39,6 +41,7 @@ mod keyboard_contract_tests;
 mod mouse;
 mod program_status;
 mod prompt;
+mod pty_startup;
 pub mod reading;
 mod redraw_anchor;
 mod renderable;
@@ -106,6 +109,8 @@ bitflags! {
         /// 用 OSC 11 问到的背景色上——用户把深色主题切成浅色，nvim/delta/codex
         /// 会继续用为深底挑的颜色画在白底上。
         const COLOR_SCHEME_UPDATES    = 1 << 24;
+        const SIXEL_DISPLAY           = 1 << 25;
+        const SIXEL_CURSOR_RIGHT      = 1 << 26;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -191,9 +196,6 @@ pub struct Term<T> {
     /// primary grid. Otherwise it is the alternate screen buffer.
     inactive_grid: Grid<Cell>,
 
-    /// Index into `charsets`, pointing to what ASCII is currently being mapped to.
-    active_charset: CharsetIndex,
-
     /// Tabstops.
     tabs: TabStops,
 
@@ -248,12 +250,7 @@ pub struct Term<T> {
     presentation_origin: Option<Line>,
     presentation_scroll_generation: u64,
 
-    /// One-shot suppression of the next primary-DA answer: the side-loaded
-    /// ConPTY host's bring-up DA1 query was already answered by the response
-    /// pre-primed into conin before the host spawned (see
-    /// `tty::windows::conpty`). Answering it again hits an already-unblocked
-    /// host, which forwards the report to the shell as typed input.
-    bringup_da1_pending: bool,
+    pty_startup: pty_startup::PtyStartup,
 
     /// 当前默认背景是暗还是亮，供 DECSET 2031 的订阅方使用。
     ///
@@ -288,11 +285,6 @@ pub struct Config {
     /// OSC52 support mode.
     pub osc52: Osc52,
 
-    /// Swallow the terminal's answer to the FIRST primary-DA query: set for
-    /// side-loaded ConPTY sessions whose bring-up handshake was pre-primed
-    /// (the host already got its answer before it spawned).
-    pub suppress_bringup_da1: bool,
-
     /// Use ConPTY's primary-screen row anchoring during resize.
     ///
     /// ConPTY keeps painting absolute cursor coordinates after silently
@@ -311,7 +303,6 @@ impl Default for Config {
             vi_mode_cursor_style: Default::default(),
             kitty_keyboard: Default::default(),
             osc52: Default::default(),
-            suppress_bringup_da1: false,
             conpty_resize: false,
         }
     }
@@ -409,7 +400,7 @@ impl<T> Term<T> {
             scroll_region,
             event_proxy,
             damage,
-            bringup_da1_pending: config.suppress_bringup_da1,
+            pty_startup: Default::default(),
             // 默认按暗底起步：Nebula 的默认主题是深色，宿主在首次
             // `set_color_scheme` 前不会有订阅方，值不会被读到。
             color_scheme_dark: true,
@@ -422,7 +413,6 @@ impl<T> Term<T> {
             presentation_origin: None,
             presentation_scroll_generation: 0,
             program_statuses: Default::default(),
-            active_charset: Default::default(),
             vi_mode_cursor: Default::default(),
             cursor_style: Default::default(),
             cursor_blinking_override: Default::default(),
@@ -1137,7 +1127,7 @@ impl<T> Term<T> {
     /// Write `c` to the cell at the cursor position.
     #[inline(always)]
     fn write_at_cursor(&mut self, c: char) {
-        let c = self.grid.cursor.charsets[self.active_charset].map(c);
+        let c = self.grid.cursor.charsets[self.grid.cursor.active_charset].map(c);
         let fg = self.grid.cursor.template.fg;
         let bg = self.grid.cursor.template.bg;
         let flags = self.grid.cursor.template.flags;
@@ -1223,22 +1213,8 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn goto(&mut self, line: i32, col: usize) {
-        self.reset_input_cluster();
-        let line = Line(line);
-        let col = Column(col);
-
         trace!("Going to: line={line}, col={col}");
-        let (y_offset, max_y) = if self.mode.contains(TermMode::ORIGIN) {
-            (self.scroll_region.start, self.scroll_region.end - 1)
-        } else {
-            (Line(0), self.bottommost_line())
-        };
-
-        self.damage_cursor();
-        self.grid.cursor.point.line = cmp::max(cmp::min(line + y_offset, max_y), Line(0));
-        self.grid.cursor.point.column = cmp::min(col, self.last_column());
-        self.damage_cursor();
-        self.grid.cursor.input_needs_wrap = false;
+        self.set_cursor_address(Line(line), Column(col));
     }
 
     #[inline]
@@ -1250,7 +1226,7 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn goto_col(&mut self, col: usize) {
         trace!("Going to column: {col}");
-        self.goto(self.grid.cursor.point.line.0, col)
+        self.goto(self.cursor_address_line().0, col)
     }
 
     #[inline]
@@ -1286,7 +1262,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn move_up(&mut self, lines: usize) {
         trace!("Moving up: {lines}");
 
-        let line = self.grid.cursor.point.line - lines;
+        let line = self.cursor_address_line() - lines;
         let column = self.grid.cursor.point.column;
         self.goto(line.0, column.0)
     }
@@ -1295,7 +1271,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn move_down(&mut self, lines: usize) {
         trace!("Moving down: {lines}");
 
-        let line = self.grid.cursor.point.line + lines;
+        let line = self.cursor_address_line() + lines;
         let column = self.grid.cursor.point.column;
         self.goto(line.0, column.0)
     }
@@ -1328,27 +1304,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn identify_terminal(&mut self, intermediate: Option<char>) {
-        match intermediate {
-            None => {
-                // The pre-primed ConPTY bring-up query was already answered;
-                // a second answer would reach the shell as typed input.
-                if self.bringup_da1_pending {
-                    self.bringup_da1_pending = false;
-                    trace!("Suppressing duplicate DA1 response (pre-primed ConPTY handshake)");
-                    return;
-                }
-                trace!("Reporting primary device attributes");
-                let text = String::from("\x1b[?6c");
-                self.event_proxy.send_event(Event::PtyWrite(text));
-            },
-            Some('>') => {
-                trace!("Reporting secondary device attributes");
-                let version = version_number(env!("CARGO_PKG_VERSION"));
-                let text = format!("\x1b[>0;{version};1c");
-                self.event_proxy.send_event(Event::PtyWrite(text));
-            },
-            _ => debug!("Unsupported device attributes intermediate"),
-        }
+        self.report_device_attributes(intermediate);
     }
 
     #[inline]
@@ -1424,8 +1380,8 @@ impl<T: EventListener> Handler for Term<T> {
                 self.event_proxy.send_event(Event::PtyWrite(text));
             },
             6 => {
-                let pos = self.grid.cursor.point;
-                let text = format!("\x1b[{};{}R", pos.line + 1, pos.column + 1);
+                let row = self.cursor_address_line() + 1;
+                let text = format!("\x1b[{};{}R", row, self.grid.cursor.point.column + 1);
                 self.event_proxy.send_event(Event::PtyWrite(text));
             },
             _ => debug!("unknown device status query: {arg}"),
@@ -1436,7 +1392,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn move_down_and_cr(&mut self, lines: usize) {
         trace!("Moving down and cr: {lines}");
 
-        let line = self.grid.cursor.point.line + lines;
+        let line = self.cursor_address_line() + lines;
         self.goto(line.0, 0)
     }
 
@@ -1444,7 +1400,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn move_up_and_cr(&mut self, lines: usize) {
         trace!("Moving up and cr: {lines}");
 
-        let line = self.grid.cursor.point.line - lines;
+        let line = self.cursor_address_line() - lines;
         self.goto(line.0, 0)
     }
 
@@ -1461,7 +1417,7 @@ impl<T: EventListener> Handler for Term<T> {
         while self.grid.cursor.point.column < self.columns() && count != 0 {
             count -= 1;
 
-            let c = self.grid.cursor.charsets[self.active_charset].map('\t');
+            let c = self.grid.cursor.charsets[self.grid.cursor.active_charset].map('\t');
             let cell = self.grid.cursor_cell();
             if cell.c == ' ' {
                 cell.c = c;
@@ -1633,11 +1589,9 @@ impl<T: EventListener> Handler for Term<T> {
         let cursor = &self.grid.cursor;
         let bg = cursor.template.bg;
 
-        // Ensure deleting within terminal bounds.
-        let count = cmp::min(count, columns);
-
         let start = cursor.point.column.0;
-        let end = cmp::min(start + count, columns - 1);
+        let count = cmp::min(count, columns - start);
+        let end = start + count;
         let num_cells = columns - end;
 
         let line = cursor.point.line;
@@ -1648,8 +1602,6 @@ impl<T: EventListener> Handler for Term<T> {
             row.swap(start + offset, end + offset);
         }
 
-        // Clear last `count` cells in the row. If deleting 1 char, need to delete
-        // 1 cell.
         let end = columns - count;
         for cell in &mut row[end..] {
             *cell = bg.into();
@@ -1663,19 +1615,12 @@ impl<T: EventListener> Handler for Term<T> {
 
         let old_col = self.grid.cursor.point.column.0;
         for _ in 0..count {
-            let mut col = self.grid.cursor.point.column;
-
+            let col = self.grid.cursor.point.column;
             if col == 0 {
                 break;
             }
-
-            for i in (0..(col.0)).rev() {
-                if self.tabs[index::Column(i)] {
-                    col = index::Column(i);
-                    break;
-                }
-            }
-            self.grid.cursor.point.column = col;
+            let previous = (0..col.0).rfind(|&i| self.tabs[Column(i)]).unwrap_or(0);
+            self.grid.cursor.point.column = Column(previous);
         }
 
         let line = self.grid.cursor.point.line.0 as usize;
@@ -1872,7 +1817,6 @@ impl<T: EventListener> Handler for Term<T> {
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
         }
-        self.active_charset = Default::default();
         self.cursor_style = None;
         self.cursor_blinking_override = None;
         self.grid.reset();
@@ -1974,6 +1918,9 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn set_private_mode(&mut self, mode: PrivateMode) {
+        if self.set_graphics_mode(mode, true) {
+            return;
+        }
         if matches!(mode, PrivateMode::Unknown(9001)) {
             self.mode.insert(TermMode::WIN32_INPUT_MODE);
             return;
@@ -2027,6 +1974,9 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn unset_private_mode(&mut self, mode: PrivateMode) {
+        if self.set_graphics_mode(mode, false) {
+            return;
+        }
         if matches!(mode, PrivateMode::Unknown(9001)) {
             self.mode.remove(TermMode::WIN32_INPUT_MODE);
             return;
@@ -2062,7 +2012,10 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::BracketedPaste => self.mode.remove(TermMode::BRACKETED_PASTE),
             NamedPrivateMode::AlternateScroll => self.mode.remove(TermMode::ALTERNATE_SCROLL),
             NamedPrivateMode::LineWrap => self.mode.remove(TermMode::LINE_WRAP),
-            NamedPrivateMode::Origin => self.mode.remove(TermMode::ORIGIN),
+            NamedPrivateMode::Origin => {
+                self.mode.remove(TermMode::ORIGIN);
+                self.goto(0, 0);
+            },
             NamedPrivateMode::ColumnMode => self.deccolm(),
             NamedPrivateMode::BlinkingCursor => {
                 self.cursor_blinking_override = Some(false);
@@ -2074,12 +2027,10 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn report_private_mode(&mut self, mode: PrivateMode) {
-        trace!("Reporting private mode {mode:?}");
-        if matches!(mode, PrivateMode::Unknown(9001)) {
-            let state = if self.mode.contains(TermMode::WIN32_INPUT_MODE) { 1 } else { 2 };
-            self.event_proxy.send_event(Event::PtyWrite(format!("\x1b[?9001;{state}$y")));
+        if self.report_graphics_mode(mode) {
             return;
         }
+        trace!("Reporting private mode {mode:?}");
         let state = match mode {
             PrivateMode::Named(mode) => match mode {
                 NamedPrivateMode::CursorKeys => self.mode.contains(TermMode::APP_CURSOR).into(),
@@ -2121,6 +2072,8 @@ impl<T: EventListener> Handler for Term<T> {
                 NamedPrivateMode::SyncUpdate => ModeState::Reset,
                 NamedPrivateMode::ColumnMode => ModeState::NotSupported,
             },
+            PrivateMode::Unknown(2031) => self.mode.contains(TermMode::COLOR_SCHEME_UPDATES).into(),
+            PrivateMode::Unknown(9001) => self.mode.contains(TermMode::WIN32_INPUT_MODE).into(),
             PrivateMode::Unknown(_) => ModeState::NotSupported,
         };
 
@@ -2193,9 +2146,10 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
         // Fallback to the last line as default.
-        let bottom = bottom.unwrap_or_else(|| self.screen_lines());
+        let lines = self.screen_lines();
+        let bottom = bottom.unwrap_or(lines).min(lines);
 
-        if top >= bottom {
+        if top == 0 || top >= bottom {
             debug!("Invalid scrolling region: ({top};{bottom})");
             return;
         }
@@ -2209,9 +2163,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         trace!("Setting scrolling region: ({start};{end})");
 
-        let screen_lines = Line(self.screen_lines() as i32);
-        self.scroll_region.start = cmp::min(start, screen_lines);
-        self.scroll_region.end = cmp::min(end, screen_lines);
+        self.scroll_region = start..end;
         self.goto(0, 0);
     }
 
@@ -2236,7 +2188,7 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn set_active_charset(&mut self, index: CharsetIndex) {
         trace!("Setting active charset {index:?}");
-        self.active_charset = index;
+        self.grid.cursor.active_charset = index;
     }
 
     #[inline]

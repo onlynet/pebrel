@@ -83,7 +83,7 @@ mod file_operations;
 pub mod markdown_view;
 mod message_queue_entry;
 mod network_proxy_model;
-mod program_identity;
+pub(crate) mod program_identity;
 mod proxy_editor;
 pub mod sftp_panel;
 pub mod side_panel;
@@ -128,7 +128,7 @@ pub(crate) use input_state::{
 pub(crate) use input_state::{nebula_input_from_raw_grid, nebula_raw_grid_row_preview};
 pub use program_identity::AiLogo;
 pub(crate) use program_identity::{
-    ai_logo, ai_logo_for_program, prepare_ai_logo_texture, program_icon,
+    ai_logo, ai_logo_for_program, prepare_ai_logo_texture, program_icon, recognized_program_icon,
 };
 pub use size_info::SizeInfo;
 pub use state::{
@@ -5647,7 +5647,7 @@ impl Display {
         self.nebula_window_opacity = 1.0;
         self.nebula_background = None;
         self.nebula_background_image = None;
-        self.nebula_background_image_opacity = 0.38;
+        self.nebula_background_image_opacity = nebula_settings::DEFAULT_BACKGROUND_IMAGE_OPACITY;
         self.nebula_background_image_fit = BackgroundImageFit::default();
         self.nebula_background_image_alignment = BackgroundImageAlignment::default();
         self.nebula_background_image_cover_chrome = false;
@@ -7625,15 +7625,7 @@ impl Display {
         );
         let math_coverage =
             terminal_math::CoverageMask::build(&terminal_math_overlays, &prepared_math);
-        // A normal shell line may reflow its suffix around a compact formula.
-        // Full-screen TUIs own fixed grid geometry (sidebars, cards, status
-        // bands), so moving every cell after an inline formula would also move
-        // those ANSI backgrounds and tear the interface into coloured blocks.
-        pane_state.terminal_math.update_projection(
-            &terminal_math_overlays,
-            &prepared_math,
-            !alt_screen,
-        );
+        pane_state.terminal_math.update_projection(&terminal_math_overlays, &prepared_math, true);
         let frame_images = inline_image::capture(
             &terminal,
             &mut pane_state.inline_images,
@@ -9753,7 +9745,7 @@ impl Display {
         // plus that hint's start cell as the anchor.
         let Some((uri, hint_start)) =
             self.highlighted_hint.iter().chain(&self.vi_highlighted_hint).find_map(|hint| {
-                hint.hyperlink().map(|h| (h.uri().to_owned(), *hint.bounds().start()))
+                hint.effective_hyperlink_uri().map(|uri| (uri.to_owned(), *hint.bounds().start()))
             })
         else {
             return;

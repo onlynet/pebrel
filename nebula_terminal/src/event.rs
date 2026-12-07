@@ -29,10 +29,13 @@ pub enum Event {
     /// bundled PowerShell prompt emits).
     CwdReport(String),
 
-    /// An OSC 1337 inline image, sniffed out of the PTY stream.
+    /// An OSC 1337 or SIXEL image, placed at the ordered VT replay point.
     ///
     /// Grid cells own placement and lifetime; frontends only decode/cache pixels.
-    InlineImage { data: Arc<Vec<u8>>, placement: crate::inline_image::ImagePlacement },
+    InlineImage {
+        data: crate::inline_image::ImageData,
+        placement: crate::inline_image::ImagePlacement,
+    },
 
     /// A Kitty protocol image, published once its cells are already in the grid.
     ///
@@ -52,7 +55,11 @@ pub enum Event {
 
     /// OSC 133;D — the command finished. `exit_code` comes from Nebula's own
     /// shell integration (`133;D;<code>`); bare third-party `133;D` is `None`.
-    CommandDone { exit_code: Option<i32> },
+    CommandDone {
+        exit_code: Option<i32>,
+        /// OSC 133 B, C and D;0 arrived consecutively with no command text or output.
+        empty_prompt_zone: bool,
+    },
 
     /// OSC 1337 `SetUserVar` — a shell-integration variable (assistant
     /// queries and future channels).
@@ -141,7 +148,7 @@ impl Debug for Event {
                 placement.id
             ),
             Event::CommandStart => write!(f, "CommandStart"),
-            Event::CommandDone { exit_code } => write!(f, "CommandDone({exit_code:?})"),
+            Event::CommandDone { exit_code, .. } => write!(f, "CommandDone({exit_code:?})"),
             Event::UserVar { name, value } => {
                 write!(f, "UserVar({name}, {} chars)", value.chars().count())
             },

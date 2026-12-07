@@ -38,10 +38,13 @@ pub(crate) fn wsl_argument(path: &Path) -> Option<String> {
 /// copy/restore decisions can first encode their verified guest cwd in --cd.
 pub(crate) fn prepare_wsl(options: &mut Options, configured: Option<&str>) {
     let Some(shell) = options.shell.as_ref() else { return };
+    let guest = options.working_directory.as_deref().and_then(guest_path);
     let Some(launch) = crate::shell_detect::wsl_launch(shell.program(), shell.args()) else {
+        if guest.is_some() && crate::shell_detect::is_wsl_launcher(shell.program()) {
+            options.working_directory = None;
+        }
         return;
     };
-    let guest = options.working_directory.as_deref().and_then(guest_path);
     let directory = if launch.chooses_directory {
         None
     } else if let Some(guest) = guest {
@@ -56,9 +59,17 @@ pub(crate) fn prepare_wsl(options: &mut Options, configured: Option<&str>) {
             .and_then(|path| path.into_os_string().into_string().ok())
             .or_else(|| Some("~".to_owned()))
     };
+    #[cfg(windows)]
+    let literal = options.escape_args;
+    #[cfg(not(windows))]
+    let literal = false;
+    let with_directory = if literal {
+        crate::shell_detect::wsl_literal_args_in_directory
+    } else {
+        crate::shell_detect::wsl_args_in_directory
+    };
     if let Some(directory) = directory
-        && let Some(args) =
-            crate::shell_detect::wsl_args_in_directory(shell.program(), shell.args(), &directory)
+        && let Some(args) = with_directory(shell.program(), shell.args(), &directory)
     {
         options.shell = Some(Shell::new(shell.program().to_owned(), args));
     }
@@ -124,6 +135,15 @@ mod tests {
             prepare_wsl(&mut launch, Some("/configured"));
             assert_eq!(launch.shell.unwrap().args(), args);
         }
+    }
+
+    #[test]
+    fn management_commands_drop_guest_working_directories_before_host_spawn() {
+        let args = ["--terminate", "Dev"];
+        let mut launch = options(&args, Some("/guest/project"));
+        prepare_wsl(&mut launch, Some("/configured"));
+        assert_eq!(launch.shell.unwrap().args(), args);
+        assert!(launch.working_directory.is_none());
     }
 
     #[test]

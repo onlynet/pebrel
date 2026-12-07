@@ -46,6 +46,7 @@ mod app_icon;
 mod assistant_answer;
 mod atomic_file;
 mod backup_remote;
+mod bearer_token;
 mod brand;
 mod chemistry;
 mod cli;
@@ -273,6 +274,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             shell_id,
             options.config_file.clone(),
             options.launched_at_login,
+            terminal_options.hold,
         );
         return Ok(());
     }
@@ -301,6 +303,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(Subcommands::View(options)) => std::process::exit(native_view_cli::run(options)),
         #[cfg(windows)]
         Some(Subcommands::NotifyTest) => std::process::exit(crate::notify::notify_test()),
+        #[cfg(windows)]
+        Some(Subcommands::PrepareWslHooks { args }) => {
+            crate::platform::wsl_hooks::prepare_nested(&args);
+        },
         Some(Subcommands::SetupAi(options)) => {
             #[cfg(windows)]
             if let Some(distro) = &options.wsl {
@@ -529,6 +535,8 @@ fn nebula(mut options: Options) -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     tray::shutdown();
 
+    directory_history::shutdown();
+
     // `Processor` must be dropped before calling `FreeConsole`.
     //
     // This is needed for ConPTY backend. Otherwise a deadlock can occur.
@@ -582,7 +590,7 @@ fn try_hand_over_to_resident(options: &Options) -> bool {
     }
     let terminal_options = &options.window_options.terminal_options;
     // 这些入口从不交接；提前返回，避免为独立命令启动新增设置读取和目录检查。
-    if options.daemon || terminal_options.command().is_some() {
+    if options.daemon || terminal_options.command().is_some() || terminal_options.hold {
         return false;
     }
     let shell_id = terminal_options.shell_id();

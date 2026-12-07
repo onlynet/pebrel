@@ -186,6 +186,9 @@ fn conpty_cursor_probe(_pid: u32) -> Option<ConhostCursor> {
 pub struct StreamProcessor {
     parser: ansi::Processor<SyncTimeout>,
     cwd_sniffer: crate::osc_cwd::CwdSniffer,
+    input_offset: u64,
+    adjacent_start_at: Option<u64>,
+    adjacent_done_at: Option<u64>,
     zmodem: crate::zmodem::ZmodemSniffer,
     window_size: Option<WindowSize>,
     remote_hook_token: Option<String>,
@@ -201,6 +204,11 @@ impl StreamProcessor {
     pub fn resize(&mut self, window_size: WindowSize) {
         self.window_size = Some(window_size);
         self.gfx.lock().resize(window_size);
+    }
+
+    fn resize_and_answer<U: EventListener>(&mut self, window_size: WindowSize, listener: &U) {
+        self.resize(window_size);
+        self.gfx.lock().answer_cell_size_queries(Some(window_size), listener);
     }
 
     pub fn set_remote_hook_token(&mut self, token: String) {
@@ -251,6 +259,8 @@ impl StreamProcessor {
         event_proxy: &U,
         bytes: &[u8],
     ) -> usize {
+        let chunk_start = self.input_offset;
+        self.input_offset += bytes.len() as u64;
         let osc_events = self.cwd_sniffer.feed(bytes);
         let zmodem = self.zmodem.feed(bytes);
         let mut advanced = 0;
@@ -298,9 +308,13 @@ impl StreamProcessor {
                 },
                 OscEvent::Cwd(cwd) => event_proxy.send_event(Event::CwdReport(cwd)),
                 OscEvent::CommandStart => {
+                    let end = chunk_start + offset as u64;
+                    self.adjacent_done_at = (self.adjacent_start_at.take() == Some(end))
+                        .then_some(end + b"\x1b]133;D;0\x07".len() as u64);
                     terminal.acknowledge_program_status_results();
                     self.command_capture.start(terminal, self.parser.sync_bytes_count() == 0);
                     terminal.reading_shell_marker(b'C', None, self.parser.sync_bytes_count() == 0);
+                    terminal.note_prompt_input(true);
                     terminal.nebula_end_prompt();
                     event_proxy.send_event(Event::CommandStart);
                 },
@@ -313,7 +327,12 @@ impl StreamProcessor {
                         self.parser.sync_bytes_count() == 0,
                     );
                     terminal.nebula_end_prompt();
-                    event_proxy.send_event(Event::CommandDone { exit_code })
+                    // The minimum-length B, C, D;0 suffix has no intervening input or output.
+                    // Absolute PTY offsets keep the evidence intact across read boundaries.
+                    let empty_prompt_zone = self.adjacent_done_at.take()
+                        == Some(chunk_start + offset as u64)
+                        && exit_code == Some(0);
+                    event_proxy.send_event(Event::CommandDone { exit_code, empty_prompt_zone })
                 },
                 OscEvent::UserVar { name, value } => {
                     self.command_capture.report(&name, &value, event_proxy);
@@ -348,6 +367,8 @@ impl StreamProcessor {
                     terminal.nebula_add_prompt_mark();
                 },
                 OscEvent::PromptInput => {
+                    self.adjacent_start_at =
+                        Some(chunk_start + offset as u64 + b"\x1b]133;C\x07".len() as u64);
                     terminal.reading_shell_marker(b'B', None, self.parser.sync_bytes_count() == 0);
                     terminal.nebula_mark_prompt_input();
                 },
@@ -363,6 +384,27 @@ impl StreamProcessor {
                         parser_input_bytes += marker.len();
                     }
                 },
+                OscEvent::GraphicsReply(reply) => event_proxy.send_event(Event::PtyWrite(reply)),
+                OscEvent::SixelImage(image) => {
+                    let (width, height) = image.dimensions();
+                    let viewport = self.window_size.unwrap_or(WindowSize {
+                        num_cols: terminal.columns() as u16,
+                        num_lines: terminal.screen_lines() as u16,
+                        cell_width: 9,
+                        cell_height: 20,
+                    });
+                    if let Some((marker, image)) = terminal.nebula_queue_inline_image(
+                        crate::inline_image::ImageData::Sixel(Arc::new(image)),
+                        width,
+                        height,
+                        Default::default(),
+                        viewport,
+                    ) {
+                        self.pending_images.push_back(image);
+                        self.advance(terminal, marker.as_bytes());
+                        parser_input_bytes += marker.len();
+                    }
+                },
                 OscEvent::CellSizeQuery => self.gfx.lock().request_cell_size(),
                 OscEvent::InlineImage { data, width, height, options } => {
                     let viewport = self.window_size.unwrap_or(WindowSize {
@@ -371,9 +413,13 @@ impl StreamProcessor {
                         cell_width: 9,
                         cell_height: 20,
                     });
-                    if let Some((marker, image)) =
-                        terminal.nebula_queue_inline_image(data, width, height, options, viewport)
-                    {
+                    if let Some((marker, image)) = terminal.nebula_queue_inline_image(
+                        Arc::new(data).into(),
+                        width,
+                        height,
+                        options,
+                        viewport,
+                    ) {
                         self.pending_images.push_back(image);
                         self.advance(terminal, marker.as_bytes());
                         parser_input_bytes += marker.len();
@@ -471,6 +517,9 @@ where
     ) -> io::Result<EventLoop<T, U>> {
         let (tx, rx) = mpsc::channel();
         let poll = Poller::new()?.into();
+        if pty.bringup_da1_primed() {
+            terminal.lock().suppress_primed_da1();
+        }
         Ok(EventLoop {
             poll,
             pty,
@@ -526,12 +575,7 @@ where
                     // Metrics only: the console keeps its geometry, but the
                     // stream can now answer cell-size queries — including ones
                     // that arrived before the first layout.
-                    state.stream.resize(window_size);
-                    state
-                        .stream
-                        .gfx
-                        .lock()
-                        .answer_cell_size_queries(Some(window_size), &self.event_proxy);
+                    state.stream.resize_and_answer(window_size, &self.event_proxy);
                 },
                 Msg::Shutdown => return Err(()),
             }
@@ -835,7 +879,8 @@ where
                         self.event_proxy.send_event(Event::Wakeup);
                     } else {
                         self.pty.on_resize(window_size);
-                        state.stream.resize(window_size);
+                        // A child waiting for its cell size may never write another byte.
+                        state.stream.resize_and_answer(window_size, &self.event_proxy);
                         // 对账的唯一可信时点就是这里：`ResizePseudoConsole` 是同步
                         // 的，返回时 conhost 已按新宽度 rewrap 完毕，而本地网格还是
                         // 纯 reflow 的结果——两侧都没有被重绘字节动过，行号差就是
@@ -1442,6 +1487,28 @@ mod tests {
                     assert!(events.is_empty());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn empty_prompt_zone_requires_adjacent_markers_across_reads() {
+        #[derive(Clone, Default)]
+        struct Listener(Arc<std::sync::Mutex<Vec<bool>>>);
+        impl EventListener for Listener {
+            fn send_event(&self, event: Event) {
+                if let Event::CommandDone { empty_prompt_zone, .. } = event {
+                    self.0.lock().unwrap().push(empty_prompt_zone);
+                }
+            }
+        }
+        let bytes = b"\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;D;0\x07\x1b]133;B\x07x\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;B\x07\x1b]133;C\x07x\x1b]133;D;0\x07";
+        for split in 0..=bytes.len() {
+            let listener = Listener::default();
+            let mut term = Term::new(Config::default(), &TermSize::new(40, 8), listener.clone());
+            let mut stream = StreamProcessor::default();
+            stream.feed(&mut term, &listener, &bytes[..split]);
+            stream.feed(&mut term, &listener, &bytes[split..]);
+            assert_eq!(*listener.0.lock().unwrap(), [true, false, false, false], "split {split}");
         }
     }
 

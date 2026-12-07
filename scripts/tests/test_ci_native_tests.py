@@ -81,7 +81,7 @@ class NativeSuiteTests(unittest.TestCase):
         stable = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         stable_events = stable.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
         self.assertEqual(set(re.findall(r"^  ([a-z_]+):", stable_events, re.M)),
-                         {"push", "workflow_dispatch"})
+                         {"push", "workflow_dispatch", "workflow_call"})
         self.assertIn('tags: ["v*.*.*"]', stable_events)
 
     def test_every_pr_and_merge_group_runs_without_path_exclusions(self):
@@ -203,7 +203,9 @@ class NativeSuiteTests(unittest.TestCase):
                           " or test(=gpui_shell::workspace::windowing::elevated_launch::tests::elevated_launch_new_window_policy_and_invalid_requests_preserve_existing_tabs)"
                           " or test(=gpui_shell::workspace::windowing::elevated_launch::tests::update_recovery_tracks_its_windows_and_retries_only_missing_slots)"
                           " or test(=gpui_shell::settings_pane::tests::rename_keymap_row_is_searchable_and_enters_capture)"
-                          " or test(=gpui_shell::settings_pane::providers::interaction_tests::api_key_and_json_edits_stay_in_sync_without_recursive_updates)",
+                          " or test(=gpui_shell::settings_pane::providers::interaction_tests::api_key_and_json_edits_stay_in_sync_without_recursive_updates)"
+                          " or test(=gpui_shell::workspace::windowing::elevated_launch::tests::elevated_hold_is_scoped_to_each_forwarded_pane)"
+                          " or test(=gpui_shell::workspace::windowing::startup::startup_tests::cli_hold_reaches_the_initial_pane_after_successful_exit)",
                 "test-group": "theme-studio",
             }, {
                 "filter": "test(=gpui_shell::terminal::view::startup_tests::"

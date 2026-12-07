@@ -19,6 +19,7 @@ const RESET_KEYS: &[&str] = &[
     "font_size",
     "ctrl_wheel_font_zoom",
     "ligatures",
+    crate::TextAntialiasing::KEY,
     "cursor_shape",
     "cursor_blink",
     "cursor_motion",
@@ -28,6 +29,7 @@ const RESET_KEYS: &[&str] = &[
     "multiline_paste_confirm",
     "tab_close_visible",
     "ai_agent_sidebar",
+    "static_tab_titles",
     "terminal_proxy",
     "refresh_environment",
     "powerline",
@@ -37,6 +39,7 @@ const RESET_KEYS: &[&str] = &[
     "ghost",
     "accept",
     "completion_style",
+    crate::command_history::COMMAND_HISTORY_PERSIST,
     "prompt_suggestions_enabled",
     "prompt_suggestions_provider_id",
     "prompt_suggestions_model",
@@ -55,12 +58,14 @@ const RESET_KEYS: &[&str] = &[
     "auto_check_updates",
     "auto_download_updates",
     "keep_session",
+    "tab_sleep_minutes",
     "restore_session",
     "resume_ai",
     "tray",
     "silent_start",
     "blur",
     "opacity",
+    "settings_follow_opacity",
     "tab_bar_opacity",
     "tab_bar_blur",
     "background",
@@ -166,6 +171,14 @@ mod tests {
     use crate::{RawSettings, RuntimeSettings};
 
     #[test]
+    fn reset_turns_off_automatic_tab_sleep() {
+        let text = default_settings_text("tab_sleep_minutes=15\ncustom=keep\n");
+        let runtime = RuntimeSettings::from_raw(&RawSettings::from_text(&text));
+        assert_eq!(runtime.tab_sleep, crate::TabSleep::Off);
+        assert!(text.contains("custom=keep"));
+    }
+
+    #[test]
     fn reset_preserves_explicit_hook_authorization_and_opt_out() {
         let text = "ai_hooks=0\nai_hooks_claude=0\nai_hooks_codex=1\nai_hooks_grok=1\n";
         let restored = RawSettings::from_text(&default_settings_text(text));
@@ -183,6 +196,21 @@ mod tests {
         let runtime = RuntimeSettings::from_raw(&RawSettings::from_text(&restored));
         assert_eq!(runtime.scrollback_lines, 10_000);
         assert_eq!(runtime.scroll_speed, 1.0);
+    }
+
+    #[test]
+    fn static_tab_titles_round_trip_and_reset_without_erasing_other_settings() {
+        for text in ["", "static_tab_titles=\n", "static_tab_titles=invalid\n"] {
+            assert!(!RuntimeSettings::from_raw(&RawSettings::from_text(text)).static_tab_titles);
+        }
+        let original = "custom=keep\n";
+        let enabled = crate::apply_updates(original, &[("static_tab_titles", "1".into())]);
+        assert!(RuntimeSettings::from_raw(&RawSettings::from_text(&enabled)).static_tab_titles);
+        let disabled = crate::apply_updates(&enabled, &[("static_tab_titles", "0".into())]);
+        assert!(!RuntimeSettings::from_raw(&RawSettings::from_text(&disabled)).static_tab_titles);
+        let restored = default_settings_text(&enabled);
+        assert_eq!(restored, original);
+        assert!(!RuntimeSettings::from_raw(&RawSettings::from_text(&restored)).static_tab_titles);
     }
 
     #[test]
@@ -284,6 +312,38 @@ mod tests {
     }
 
     #[test]
+    fn settings_surface_opacity_is_opt_in_and_round_trips_before_reset() {
+        use crate::{RawSettings, RuntimeSettings, apply_updates};
+
+        for value in ["", "invalid", "0", "false", "off", "no"] {
+            let text = format!("opacity=0.3\nsettings_follow_opacity={value}\n");
+            assert!(
+                !RuntimeSettings::from_raw(&RawSettings::from_text(&text)).settings_follow_opacity
+            );
+        }
+        assert!(!RuntimeSettings::from_raw(&RawSettings::default()).settings_follow_opacity);
+        for value in ["1", "true", "on", "yes"] {
+            let saved = apply_updates(
+                "opacity=0.3\ncustom=keep\n",
+                &[("settings_follow_opacity", value.into())],
+            );
+            let settings = RuntimeSettings::from_raw(&RawSettings::from_text(&saved));
+            assert!(settings.settings_follow_opacity);
+            assert_eq!(settings.opacity, 0.3);
+            let disabled = apply_updates(&saved, &[("settings_follow_opacity", "0".into())]);
+            assert!(
+                !RuntimeSettings::from_raw(&RawSettings::from_text(&disabled))
+                    .settings_follow_opacity
+            );
+            let reset = default_settings_text(&saved);
+            assert_eq!(reset, "custom=keep\n");
+            assert!(
+                !RuntimeSettings::from_raw(&RawSettings::from_text(&reset)).settings_follow_opacity
+            );
+        }
+    }
+
+    #[test]
     fn reset_removes_all_overrides_and_keeps_user_data() {
         let text = "# preferences\r\n THEME = Nord\r\ncopy_on_select=1\nkeybind=ctrl+x:Copy\nFONT_SIZE=30\nexecutor=custom\nblur=acrylic\nopacity=0.65\nbackground=#101216\ntheme_foreground=#d6dae6\ncustom_theme=my-night\nssh_hosts=saved-host\nai_provider=custom\nfuture_setting=keep\n";
         let result = default_settings_text(text);
@@ -307,6 +367,26 @@ mod tests {
         let restored = default_settings_text("refresh_environment=0\nprivate_key=keep\n");
         assert_eq!(restored, "private_key=keep\n");
         assert!(RuntimeSettings::from_raw(&RawSettings::from_text(&restored)).refresh_environment);
+    }
+
+    #[test]
+    fn command_history_persistence_defaults_on_and_resets() {
+        let persists = |text: &str| RawSettings::from_text(text).command_history_persists();
+        assert!(persists(""));
+        assert!(persists("command_history_persist=invalid"));
+        let disabled = crate::apply_updates(
+            "custom=keep\n",
+            &[(crate::command_history::COMMAND_HISTORY_PERSIST, "0".into())],
+        );
+        assert!(!persists(&disabled));
+        let enabled = crate::apply_updates(
+            &disabled,
+            &[(crate::command_history::COMMAND_HISTORY_PERSIST, "1".into())],
+        );
+        assert!(persists(&enabled));
+        let restored = default_settings_text(&disabled);
+        assert_eq!(restored, "custom=keep\n");
+        assert!(persists(&restored));
     }
 
     #[test]

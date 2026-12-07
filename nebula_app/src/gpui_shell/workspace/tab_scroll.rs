@@ -52,8 +52,7 @@ pub(super) fn rows_h(n: usize, pitch: f32, gap: f32) -> f32 {
 
 /// 视口里能放下几行。尚未量到高度时先展示全部，避免首帧空列表。
 ///
-/// 与旧壳 `chrome_tab_layout` 同一条规则：不够一行就是 0，**绝不**退成
-/// 一行。折叠动画若把裁剪高度写回来，强制 1 行会把整列锁成一行滚动区。
+/// 不够一行时不显示部分可点击的行。
 pub(super) fn visible_count(want: usize, avail_h: f32, pitch: f32, gap: f32) -> usize {
     if want == 0 {
         return 0;
@@ -76,6 +75,7 @@ pub(super) fn clamp_scroll(scroll: usize, max: usize) -> usize {
     scroll.min(max)
 }
 
+#[cfg(test)]
 pub(super) fn index_visible(ix: usize, scroll: usize, show: usize) -> bool {
     show > 0 && ix >= scroll && ix < scroll + show
 }
@@ -149,8 +149,7 @@ impl NebulaWorkspace {
 
     /// 经典侧栏的均匀行高窗口（main 版）：折叠只裁剪槽位，可用高度仍按
     /// `tabs_viewport_h` 算；`scroll` 是虚拟钳制值，不写回。
-    fn tabs_window(&self) -> TabsWindow {
-        let want = self.tabs.len();
+    fn tabs_window(&self, want: usize) -> TabsWindow {
         let show = visible_count(
             want,
             self.tabs_viewport_h,
@@ -162,8 +161,8 @@ impl NebulaWorkspace {
         TabsWindow { scroll, show, max, want }
     }
 
-    pub(super) fn tabs_visible_window(&self) -> (usize, usize) {
-        let window = self.tabs_window();
+    pub(super) fn tabs_visible_window(&self, want: usize) -> (usize, usize) {
+        let window = self.tabs_window(want);
         (window.scroll, window.show)
     }
 
@@ -243,9 +242,12 @@ impl NebulaWorkspace {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
             self.tabs_scroll_pending_reveal = true;
         } else {
-            let window = self.tabs_window();
-            self.tabs_scroll =
-                clamp_scroll(reveal_index(self.active, window.scroll, window.show), window.max);
+            self.mark_sidebar_tab_selected();
+            let rows = self.sidebar_tab_rows(cx);
+            let window = self.tabs_window(rows.len());
+            let slot = rows.reveal_index_of(self.active).unwrap_or(0);
+            let next = reveal_index(slot, window.scroll, window.show);
+            self.tabs_scroll = clamp_scroll(next, window.max);
             self.tabs_scroll_pending_reveal = true;
         }
         self.top_tabs_scroll.scroll_to_item(if self.settings_open {
@@ -283,11 +285,11 @@ impl NebulaWorkspace {
     }
 
     /// 经典侧栏的覆盖 thumb 几何（main 版，均匀行高口径）。
-    fn legacy_tabs_overlay_bar(&self) -> Option<OverlayScrollbar> {
+    fn legacy_tabs_overlay_bar(&self, want: usize) -> Option<OverlayScrollbar> {
         if self.tabs_section_collapsed {
             return None;
         }
-        let window = self.tabs_window();
+        let window = self.tabs_window(want);
         if window.show == 0 || window.want <= window.show {
             return None;
         }
@@ -311,8 +313,9 @@ impl NebulaWorkspace {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
             self.scrollbar_geometry(cx)
         } else {
-            let bar = self.legacy_tabs_overlay_bar()?;
-            Some((bar, self.tabs_window().max))
+            let want = self.sidebar_tab_rows(cx).len();
+            let bar = self.legacy_tabs_overlay_bar(want)?;
+            Some((bar, self.tabs_window(want).max))
         }
     }
 
@@ -365,7 +368,7 @@ impl NebulaWorkspace {
             let window = self.rows_window(&rows, &heights);
             (window.scroll, window.max)
         } else {
-            let window = self.tabs_window();
+            let window = self.tabs_window(self.sidebar_tab_rows(cx).len());
             (window.scroll, window.max)
         };
         let delta_y = f32::from(event.delta.pixel_delta(px(tab_row_height(self.density))).y);
@@ -550,9 +553,10 @@ impl NebulaWorkspace {
     pub(super) fn wrap_tabs_scroll_list(
         &self,
         items: impl IntoIterator<Item = gpui::AnyElement>,
+        want: usize,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let bar = self.legacy_tabs_overlay_bar();
+        let bar = self.legacy_tabs_overlay_bar(want);
         let dragging = self.tabs_scroll_grab.is_some();
         let show_thumb = bar.is_some() && (self.tabs_list_hot || dragging);
         let workspace = cx.entity().downgrade();

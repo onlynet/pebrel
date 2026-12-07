@@ -17,6 +17,11 @@ use nebula_terminal::term::Config;
 use nebula_terminal::tty;
 use nebula_terminal::tty::EventedPty as _;
 
+pub(super) enum SshPresentation {
+    Stage(crate::ssh_session::SshStage),
+    HostIcon(Option<String>),
+}
+
 /// 把 PTY/SSH 线程发出的终端事件转投到 GPUI 前台的异步通道。本地与 SSH
 /// 会话共用同一形状：`stages` 只有 SSH 业务层会写（连接阶段横幅的数据
 /// 源），本地会话的这条通道保持沉默——统一类型让 `Term<EventProxy>` 在
@@ -24,7 +29,7 @@ use nebula_terminal::tty::EventedPty as _;
 #[derive(Clone)]
 pub struct EventProxy {
     events: super::event_mailbox::EventSender,
-    stages: UnboundedSender<crate::ssh_session::SshStage>,
+    stages: UnboundedSender<SshPresentation>,
     remote_connection: Arc<std::sync::Mutex<Option<crate::ssh_session::PaneConnection>>>,
     resume_target: Arc<std::sync::Mutex<Option<crate::ssh_session::ResumeTarget>>>,
     tmux_activity: Arc<std::sync::Mutex<Option<crate::ssh_session::TmuxActivity>>>,
@@ -74,7 +79,11 @@ impl crate::ssh_session::SshEventHost for EventProxy {
         }
     }
     fn ssh_stage(&self, stage: crate::ssh_session::SshStage) {
-        let _ = self.stages.unbounded_send(stage);
+        let _ = self.stages.unbounded_send(SshPresentation::Stage(stage));
+    }
+
+    fn ssh_host_icon(&self, icon: Option<String>) {
+        let _ = self.stages.unbounded_send(SshPresentation::HostIcon(icon));
     }
 }
 
@@ -159,11 +168,8 @@ pub(super) fn test_session_with_events() -> (
 
 /// 一次会话 spawn 的完整出口：会话句柄 + 终端事件流 + SSH 阶段流
 /// （本地会话的阶段流永远安静，接收端可以直接丢弃）。
-pub type SpawnedSession = (
-    TerminalSession,
-    super::event_mailbox::EventReceiver,
-    UnboundedReceiver<crate::ssh_session::SshStage>,
-);
+pub type SpawnedSession =
+    (TerminalSession, super::event_mailbox::EventReceiver, UnboundedReceiver<SshPresentation>);
 
 /// 启动一个本地 shell 会话。尺寸随后由首帧 prepaint 按真实布局重设；
 /// `term_config` 携带运行时设置（默认光标形状/闪烁等）。
@@ -175,19 +181,26 @@ pub(super) fn local_options(
     shell: Option<tty::Shell>,
     pane_id: u64,
     cwd: Option<std::path::PathBuf>,
+    literal: bool,
 ) -> tty::Options {
     let mut options = tty::Options::default();
     options.shell = shell;
     options.working_directory = cwd;
-    if let Err(error) = crate::platform::shell_integration::prepare(&mut options) {
-        log::warn!("Could not prepare shell integration: {error}");
+    if literal {
+        crate::platform::environment::prepare_literal_command(&mut options);
+    } else {
+        if let Err(error) = crate::platform::shell_integration::prepare(&mut options) {
+            log::warn!("Could not prepare shell integration: {error}");
+        }
+        crate::platform::environment::prepare_local_pty(&mut options);
     }
-    crate::platform::environment::prepare_local_pty(&mut options);
     options.env.insert("PEBREL_NATIVE_RESULTS".into(), "1".into());
     // WSL tab 的命令边界（OSC 133;D/A）与 cwd（OSC 7）：来宾登录 shell 默认
     // 不发，Agent 生命周期、目录树与 Git 视图都会失去来宾侧事实。只对
     // `wsl.exe` 启动生效，见 [`crate::shell_detect::wsl_cwd_report_env`]。
-    if let Some(launch) = &options.shell {
+    if let Some(launch) = options.shell.as_ref().filter(|shell| {
+        !literal || crate::platform::launch_directory::is_wsl_program(shell.program())
+    }) {
         let program = launch.program().to_owned();
         let args = launch.args().to_vec();
         let current_wslenv = options
@@ -222,6 +235,15 @@ pub fn spawn(
     term_config: Config,
     options: tty::Options,
 ) -> std::io::Result<SpawnedSession> {
+    spawn_with_scrollback(window_size, term_config, options, None)
+}
+
+pub(super) fn spawn_with_scrollback(
+    window_size: WindowSize,
+    term_config: Config,
+    options: tty::Options,
+    scrollback: Option<&mut Option<nebula_terminal::term::grid_content::Scrollback>>,
+) -> std::io::Result<SpawnedSession> {
     let (tx, rx) = super::event_mailbox::channel();
     let (stage_tx, stage_rx) = unbounded();
     let proxy = EventProxy {
@@ -240,7 +262,11 @@ pub fn spawn(
     let term = Arc::new(FairMutex::new(Term::new(term_config, &grid, proxy.clone())));
 
     tty::setup_env();
-    let pty = tty::new(&options, window_size, 0)?;
+    let pty = if scrollback.is_some() {
+        tty::new_with_required_directory(&options, window_size, 0)?
+    } else {
+        tty::new(&options, window_size, 0)?
+    };
     let shell_pid = pty.child_pid().unwrap_or(0);
 
     // NEBULA_PTY_RECORD=1 复用 ref_test 的 conout 录制（./nebula.recording），
@@ -250,10 +276,15 @@ pub fn spawn(
     let remote_connection = proxy.remote_connection.clone();
     let mut event_loop =
         EventLoop::new(Arc::clone(&term), proxy, pty, options.drain_on_exit, record)?;
+    if let Some(scrollback) = scrollback.and_then(Option::take) {
+        term.lock().seed_scrollback(scrollback);
+    }
     if let Some(token) = options.env.get(crate::ai_hook::remote::TOKEN_ENV) {
         event_loop.set_remote_hook_token(token.clone());
     }
-    let notifier = Notifier(event_loop.channel());
+    let mut notifier = Notifier(event_loop.channel());
+    // Seed the stream with the geometry used to open the PTY before any child output is read.
+    notifier.on_cell_metrics(window_size);
     let _io_thread = event_loop.spawn();
 
     Ok((

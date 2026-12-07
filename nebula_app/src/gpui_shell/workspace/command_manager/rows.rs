@@ -1,5 +1,7 @@
 //! Visible command rows, shared by folder contents and global search.
+
 use super::*;
+use crate::gpui_shell::theme::selected_glass;
 use gpui::AnyElement;
 
 impl NebulaWorkspace {
@@ -46,7 +48,6 @@ impl NebulaWorkspace {
         } else {
             language.pick("插入到当前终端", "Insert into current terminal")
         };
-        let run_icon = command_run_icon(builtin, command.append_enter);
         let drag = CommandDrag::new(&command);
         let menu_id = command.id.clone();
         let run_command = command.clone();
@@ -86,7 +87,9 @@ impl NebulaWorkspace {
             .when(list_scrollable, |row| row.pr(px(18.0)))
             .rounded(px(radius::CONTROL))
             .cursor_pointer()
-            .when(selected, |row| row.bg(selected_bg))
+            // 为玻璃选中边框预留同样空间，切换选中项时图标和文字不横移。
+            .when_some(crate::gpui_shell::theme::selection_glass(cx), |row, glass| glass.reserve(row))
+            .when(selected, |row| selected_glass(row.bg(selected_bg), cx))
             .when(!selected, |row| row.group_hover(hover_group.clone(), |row| row.bg(hover_bg)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.command_manager_selection.cursor = index;
@@ -110,7 +113,7 @@ impl NebulaWorkspace {
             } else {
                 Button::new(SharedString::from(format!("saved-command-run-{index}")))
                     .debug_selector(move || format!("saved-command-run-{index}"))
-                    .icon(Icon::new(run_icon).size(px(ROW_ICON_SIZE)))
+                    .icon(Icon::new(IconName::SquareTerminal).size(px(ROW_ICON_SIZE)))
                     .ghost()
                     .xsmall()
                     .size(px(ROW_ICON_SLOT))

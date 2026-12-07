@@ -15,12 +15,15 @@
 
 use std::collections::HashMap;
 
+mod command_history;
 mod config_defaults;
 pub use config_defaults::{UiValueKind, install_config_defaults, ui_value_kind};
 mod agent_hooks;
 pub use agent_hooks::AgentHook;
 mod app_icon;
 pub use app_icon::{AppIconName, AppIconPalette};
+mod window_effects;
+pub use window_effects::BlurModeName;
 mod background_media;
 pub use background_media::BackgroundMediaKind;
 mod background_effects;
@@ -42,6 +45,8 @@ pub use custom_theme::{
 mod language;
 mod ligatures;
 pub use ligatures::Ligatures;
+mod text_antialiasing;
+pub use text_antialiasing::TextAntialiasing;
 mod notifications;
 pub use notifications::NotificationDuration;
 mod prompt_suggestions;
@@ -52,6 +57,8 @@ pub use scrolling::{
     DEFAULT_SCROLL_SPEED, DEFAULT_SCROLLBACK_LINES, MAX_SCROLL_SPEED, MIN_SCROLL_SPEED,
     SCROLL_SPEED_STEP, SCROLLBACK_VALUES, ScrollbarVisibility, normalize_scroll_speed,
 };
+mod tab_sleep;
+pub use tab_sleep::TabSleep;
 mod themes;
 pub use language::{LanguageInfo, LanguagePref};
 pub use quick_terminal::{QuickTerminalMode, QuickTerminalSize};
@@ -60,8 +67,8 @@ mod reset;
 pub use reset::restore_default_settings;
 mod paths;
 pub use paths::{
-    canonical_data_file_name, is_migration_artifact, legacy_data_file_name, migrate_legacy_data,
-    settings_dir, settings_path,
+    canonical_data_file_name, default_settings_dir, is_migration_artifact, legacy_data_file_name,
+    migrate_legacy_data, settings_dir, settings_dir_override, settings_path,
 };
 
 /// `nebula_settings.txt` 的键值视图。行格式 `key=value`；键大小写不敏感，
@@ -881,73 +888,6 @@ impl BellModeName {
     }
 }
 
-/// 窗口背景模糊材质：关 / Mica 系列 / Aero / Acrylic。
-///
-/// 五档对应不同的 DWM 成本模型，落点在
-/// `gpui_shell::wallpaper::apply_windows_accent_policy`：
-/// - `None`：AccentPolicy 全零 + `DWMSBT_NONE`，透明交换链直接按内容 alpha 合成。
-/// - `Mica` / `MicaAlt`：系统合成器提供壁纸 backdrop、模糊和色调，
-///   Nebula 不读取壁纸文件，也不在客户区仿画材质；不逐帧采样其他窗口。
-/// - `Aero`：实时 BlurBehind + 半透明深色玻璃色调。
-/// - `Acrylic`：`ACCENT_ENABLE_ACRYLICBLURBEHIND`。DWM 对窗口后方**实时
-///   内容**逐帧高斯模糊 + 噪点 + 饱和度。观感最好，也是唯一能透出后方其他
-///   窗口的档位；2026-08-22 实测这一档把 dwm.exe 顶到 28% 均值。
-///
-/// # 缺省为什么是 Mica 而不是 Acrylic
-///
-/// 2026-08-22 用户实测：3K@165Hz 下 Acrylic 档 `nebula.exe` 22.7% +
-/// `dwm.exe` 28.3%，关掉模糊后卡顿立刻好转。默认档必须是性能安全的那个，
-/// 想要实时透视的用户显式选高质量。
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
-/// 窗口背景材质。**按 DWM 每帧成本递增排列**，不是质量递进——五者是五套成本
-/// 模型，不存在"越靠后越好"：
-///
-/// - `None`：无材质。窗口按不透明度直接透出后方内容，不模糊。
-/// - `Mica`：Windows 系统壁纸 backdrop；由 DWM 合成，不含后方其他窗口。
-/// - `MicaAlt`：Mica 的更强色调变体，适合带标签栏的窗口。
-/// - `Aero`：实时模糊窗口**后方的真实内容**，并叠加 Win32 深色玻璃色调。
-/// - `Acrylic`：实时模糊 + tint/噪点/饱和度，最贵。
-pub enum BlurModeName {
-    #[default]
-    None,
-    Mica,
-    MicaAlt,
-    Aero,
-    Acrylic,
-}
-
-impl BlurModeName {
-    pub fn from_settings(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "none" | "off" | "0" | "false" | "no" => Some(Self::None),
-            "mica" => Some(Self::Mica),
-            "mica-alt" => Some(Self::MicaAlt),
-            "aero" | "blurbehind" => Some(Self::Aero),
-            "acrylic" => Some(Self::Acrylic),
-            // 旧壳的布尔开关：`blur=1` 只表达"我要模糊"，并不表达要哪种材质。
-            // 迁到 Mica 而非 Acrylic——本次改动的初衷就是降 GPU 占用，把存量
-            // 用户留在最贵的那一档等于没修。想要实时透视的人显式改成 aero。
-            "1" | "true" | "yes" | "on" => Some(Self::Mica),
-            _ => None,
-        }
-    }
-
-    pub fn settings_value(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Mica => "mica",
-            Self::MicaAlt => "mica-alt",
-            Self::Aero => "aero",
-            Self::Acrylic => "acrylic",
-        }
-    }
-
-    /// 是否需要窗口内容保留透明像素（除 `None` 外都要，否则材质被自己盖住）。
-    pub fn enabled(self) -> bool {
-        !matches!(self, Self::None)
-    }
-}
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum CellWidthModeName {
     #[default]
@@ -1021,6 +961,7 @@ pub struct RuntimeSettings {
     pub ctrl_wheel_font_zoom: bool,
     /// Enabled by default; explicit theme mode follows the selected theme.
     pub ligatures: Ligatures,
+    pub text_antialiasing: TextAntialiasing,
     pub cursor_shape: Option<CursorShapeName>,
     pub cursor_blink: Option<bool>,
     pub cursor_motion: CursorMotion,
@@ -1042,6 +983,8 @@ pub struct RuntimeSettings {
     /// AI 会话显示；关 = 经典扁平标签列表（含折叠动画与拖拽重排）。默认关。
     /// 已开会话即时生效。
     pub ai_agent_sidebar: bool,
+    /// Keep the automatic tab title on the local directory or SSH destination.
+    pub static_tab_titles: bool,
     /// 新建本地终端是否把 Windows 系统代理写入代理环境变量。自定义代理地址
     /// 不看这个开关：网络页填了地址就会写入新终端。默认关。已打开的会话不改。
     pub terminal_proxy: bool,
@@ -1083,6 +1026,7 @@ pub struct RuntimeSettings {
     /// Optional background package download; never grants install permission.
     pub auto_download_updates: bool,
     pub keep_session: bool,
+    pub tab_sleep: TabSleep,
     /// Start the first window hidden when a system tray is available and enabled.
     pub silent_start: bool,
     pub restore_session: bool,
@@ -1091,6 +1035,9 @@ pub struct RuntimeSettings {
     pub tray: bool,
     pub blur: BlurModeName,
     pub opacity: f32,
+    /// Opt in to fading Settings navigation and cards with window opacity.
+    /// Existing configurations keep their readable surfaces.
+    pub settings_follow_opacity: bool,
     /// File-only overrides shared by sidebar and top tab layouts.
     pub tab_bar_material: TabBarMaterial,
     /// Whether the corresponding material value was explicitly present in
@@ -1162,6 +1109,7 @@ pub struct ThemeCardGeometry {
 
 /// 旧壳默认快速终端热键。
 pub const DEFAULT_QUICK_TERMINAL_HOTKEY: &str = "ctrl+`";
+pub const DEFAULT_BACKGROUND_IMAGE_OPACITY: f32 = 0.38;
 pub const DEFAULT_SIDEBAR_WIDTH: f32 = 230.0;
 pub const MIN_SIDEBAR_WIDTH: f32 = 170.0;
 pub const MAX_SIDEBAR_WIDTH: f32 = 420.0;
@@ -1225,6 +1173,10 @@ impl RuntimeSettings {
                 .value("ligatures")
                 .and_then(Ligatures::from_settings)
                 .unwrap_or_default(),
+            text_antialiasing: raw
+                .value(TextAntialiasing::KEY)
+                .and_then(TextAntialiasing::from_settings)
+                .unwrap_or_default(),
             cursor_shape: raw.value("cursor_shape").and_then(CursorShapeName::from_settings),
             cursor_blink: raw.bool_on("cursor_blink"),
             cursor_motion: raw
@@ -1241,6 +1193,7 @@ impl RuntimeSettings {
             multiline_paste_confirm: raw.bool_on("multiline_paste_confirm").unwrap_or(true),
             tab_close_visible: raw.bool_on("tab_close_visible").unwrap_or(true),
             ai_agent_sidebar: raw.bool_on("ai_agent_sidebar").unwrap_or(false),
+            static_tab_titles: raw.bool_on("static_tab_titles").unwrap_or(false),
             terminal_proxy: raw.bool_on("terminal_proxy").unwrap_or(false),
             refresh_environment: raw.bool_on("refresh_environment").unwrap_or(true),
             powerline: raw.bool_on("powerline").unwrap_or(true),
@@ -1289,12 +1242,14 @@ impl RuntimeSettings {
             auto_check_updates: raw.bool_on("auto_check_updates").unwrap_or(true),
             auto_download_updates: raw.bool_on("auto_download_updates").unwrap_or(false),
             keep_session: raw.bool_on("keep_session").unwrap_or(false),
+            tab_sleep: TabSleep::from_raw(raw),
             silent_start: raw.bool_on("silent_start").unwrap_or(false),
             restore_session: raw.bool_on("restore_session").unwrap_or(true),
             resume_ai: raw.bool_on("resume_ai").unwrap_or(true),
             tray: raw.bool_on("tray").unwrap_or(true),
             blur,
             opacity,
+            settings_follow_opacity: raw.bool_on("settings_follow_opacity").unwrap_or(false),
             tab_bar_material: TabBarMaterial::from_raw(raw),
             opacity_explicit,
             blur_explicit,
@@ -1314,7 +1269,7 @@ impl RuntimeSettings {
             background_image_opacity: raw
                 .f32("background_image_opacity")
                 .map(|o| o.clamp(0.0, 1.0))
-                .unwrap_or(0.38),
+                .unwrap_or(DEFAULT_BACKGROUND_IMAGE_OPACITY),
             background_image_fit: raw.value("background_image_fit").map(str::to_owned),
             background_image_alignment: raw.value("background_image_alignment").map(str::to_owned),
             background_image_cover_chrome: raw
@@ -1546,6 +1501,7 @@ mod tests {
              copy_on_select=1\n\
              multiline_paste_confirm=0\n\
              tab_close_visible=0\n\
+             static_tab_titles=1\n\
              bell=audible\n\
              cjk_bold_regular=1\n\
              tabs_position=top\n\
@@ -1587,6 +1543,7 @@ mod tests {
         assert!(settings.copy_on_select);
         assert!(!settings.multiline_paste_confirm);
         assert!(!settings.tab_close_visible);
+        assert!(settings.static_tab_titles, "static_tab_titles=1 固定标签标题为目录名");
         assert_eq!(settings.bell, BellModeName::Audible);
         assert!(!settings.powerline);
         assert_eq!(settings.shell.as_deref(), Some("pwsh"));
@@ -1631,6 +1588,7 @@ mod tests {
         assert!(!settings.copy_on_select);
         assert!(settings.multiline_paste_confirm, "多行粘贴确认默认开（上游兼容）");
         assert!(settings.tab_close_visible, "标签关闭按钮默认可见（上游兼容）");
+        assert!(!settings.static_tab_titles, "标签标题默认跟随 AI 任务标题（上游行为）");
         assert!(!settings.terminal_proxy, "终端网络代理上游默认关（兼容）");
         assert!(settings.powerline);
         assert!(settings.ghost);
@@ -1737,84 +1695,6 @@ mod tests {
             RuntimeSettings::from_raw(&RawSettings::from_text("bell=loud\n")).bell,
             BellModeName::Both
         );
-    }
-
-    #[test]
-    fn blur_mode_parses_mica_alt_and_migrates_legacy_bool() {
-        assert_eq!(BlurModeName::from_settings("none"), Some(BlurModeName::None));
-        assert_eq!(BlurModeName::from_settings("off"), Some(BlurModeName::None));
-        assert_eq!(BlurModeName::from_settings("mica"), Some(BlurModeName::Mica));
-        assert_eq!(BlurModeName::from_settings("mica-alt"), Some(BlurModeName::MicaAlt));
-        assert_eq!(BlurModeName::from_settings("aero"), Some(BlurModeName::Aero));
-        // 未公开 API 的名字（`ACCENT_ENABLE_BLURBEHIND`）也认，手改配置的人
-        // 可能照着实现名写。
-        assert_eq!(BlurModeName::from_settings("blurbehind"), Some(BlurModeName::Aero));
-        assert_eq!(BlurModeName::from_settings("acrylic"), Some(BlurModeName::Acrylic));
-        assert_eq!(BlurModeName::from_settings("frosted"), None);
-        // 大小写与空白由 from_settings 归一（设置文件是手改的）。
-        assert_eq!(BlurModeName::from_settings("  Acrylic "), Some(BlurModeName::Acrylic));
-        assert_eq!(BlurModeName::from_settings(" AERO "), Some(BlurModeName::Aero));
-
-        // 旧壳布尔值迁移：关保持关，开落到 Mica（不是最贵的 Acrylic）。
-        assert_eq!(BlurModeName::from_settings("0"), Some(BlurModeName::None));
-        assert_eq!(BlurModeName::from_settings("false"), Some(BlurModeName::None));
-        assert_eq!(BlurModeName::from_settings("1"), Some(BlurModeName::Mica));
-        assert_eq!(BlurModeName::from_settings("true"), Some(BlurModeName::Mica));
-        assert_eq!(
-            RuntimeSettings::from_raw(&RawSettings::from_text("blur=1\nopacity=1.00\n")).opacity,
-            1.0
-        );
-        assert_eq!(
-            RuntimeSettings::from_raw(&RawSettings::from_text("blur=mica\nopacity=1.00\n")).opacity,
-            1.0
-        );
-
-        // 认不出的值回落到默认关闭，不主动启用系统材质。
-        assert_eq!(
-            RuntimeSettings::from_raw(&RawSettings::from_text("blur=frosted\n")).blur,
-            BlurModeName::None
-        );
-        assert_eq!(
-            RuntimeSettings::from_raw(&RawSettings::from_text("blur=acrylic\n")).blur,
-            BlurModeName::Acrylic
-        );
-
-        // settings_value 与 from_settings 必须互为逆运算，否则设置页存盘后
-        // 重开会掉档。
-        for mode in [
-            BlurModeName::None,
-            BlurModeName::Mica,
-            BlurModeName::MicaAlt,
-            BlurModeName::Aero,
-            BlurModeName::Acrylic,
-        ] {
-            assert_eq!(BlurModeName::from_settings(mode.settings_value()), Some(mode));
-        }
-
-        assert!(!BlurModeName::None.enabled());
-        assert!(BlurModeName::Mica.enabled());
-        assert!(BlurModeName::MicaAlt.enabled());
-        assert!(BlurModeName::Aero.enabled());
-        assert!(BlurModeName::Acrylic.enabled());
-    }
-
-    #[test]
-    fn opacity_defaults_to_opaque_and_preserves_explicit_values_for_every_material() {
-        for blur in ["none", "mica", "mica-alt", "aero", "acrylic", "1", "true"] {
-            let raw = format!("blur={blur}\n");
-            let runtime = RuntimeSettings::from_raw(&RawSettings::from_text(&raw));
-            assert_eq!(runtime.opacity, 1.0, "{blur}");
-            assert_eq!(Some(runtime.blur), BlurModeName::from_settings(blur));
-            for opacity in [0.0, 0.65, 1.0] {
-                let raw = format!("blur={blur}\nopacity={opacity}\n");
-                let runtime = RuntimeSettings::from_raw(&RawSettings::from_text(&raw));
-                assert_eq!(runtime.opacity, opacity, "{raw}");
-            }
-        }
-        let invalid =
-            RuntimeSettings::from_raw(&RawSettings::from_text("blur=unknown\nopacity=invalid\n"));
-        assert_eq!(invalid.blur, BlurModeName::None);
-        assert_eq!(invalid.opacity, 1.0);
     }
 
     #[test]

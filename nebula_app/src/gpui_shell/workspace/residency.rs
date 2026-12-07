@@ -185,6 +185,7 @@ impl NebulaWorkspace {
             | RuntimeCommand::Run { .. }
             | RuntimeCommand::AgentStart { .. }
             | RuntimeCommand::AgentPrompt { .. }
+            | RuntimeCommand::DelegationPrompt { .. }
             | RuntimeCommand::AgentPaste { .. } => {
                 self.reveal_session(cx);
                 self.runtime_pending.push(dispatch);
@@ -796,7 +797,8 @@ impl NebulaWorkspace {
                 "invalid_runtime_command",
                 "agent.fork reached the UI before its Git worktree was prepared",
             )),
-            RuntimeCommand::AgentPrompt { agent, generation, text, submit } => {
+            RuntimeCommand::AgentPrompt { agent, generation, text, .. }
+            | RuntimeCommand::DelegationPrompt { agent, generation, text, .. } => {
                 let managed = self.runtime_hub.active_agent(agent, *generation)?;
                 self.runtime_window_requested(Some(managed.window_id))?;
                 let Some(tab_ix) = self.tab_of_pane(managed.pane_id) else {
@@ -814,7 +816,21 @@ impl NebulaWorkspace {
                         .clone(),
                     _ => unreachable!("tab_of_pane only resolves terminal tabs"),
                 };
-                view.update(cx, |view, cx| view.runtime_prompt(text.clone(), *submit, cx))?;
+                view.update(cx, |view, cx| match command {
+                    RuntimeCommand::DelegationPrompt { task_id, .. } => {
+                        self.runtime_hub.submit_delegation(
+                            task_id,
+                            &managed,
+                            view.runtime_chat_agent().as_ref(),
+                            view.runtime_task_state(),
+                            || view.runtime_prompt(text.clone(), true, cx),
+                        )
+                    },
+                    RuntimeCommand::AgentPrompt { submit, .. } => {
+                        view.runtime_prompt(text.clone(), *submit, cx)
+                    },
+                    _ => unreachable!(),
+                })?;
                 self.runtime_result(json!({ "agent": managed }), window, cx)
             },
             RuntimeCommand::AgentPaste { agent, generation, text, submit } => {
@@ -947,6 +963,7 @@ impl NebulaWorkspace {
                             runtime_panes,
                         )
                     },
+                    WorkspaceTab::Sleeping(_) => ("sleeping", None, None, None, Vec::new()),
                     WorkspaceTab::Settings { .. } => ("settings", None, None, None, Vec::new()),
                     WorkspaceTab::Image { .. } => ("image", None, None, None, Vec::new()),
                     WorkspaceTab::Document { .. } => ("document", None, None, None, Vec::new()),
@@ -984,7 +1001,11 @@ impl NebulaWorkspace {
         )
     }
 
-    fn publish_runtime_snapshot(&self, window: &Window, cx: &mut App) -> RuntimeSnapshot {
+    pub(super) fn publish_runtime_snapshot(
+        &self,
+        window: &Window,
+        cx: &mut App,
+    ) -> RuntimeSnapshot {
         let (hidden, current) = self.runtime_window_snapshot(window, cx);
         crate::gpui_shell::workspace::windowing::publish_runtime_snapshot_with_current(
             hidden, current, cx,
@@ -1074,9 +1095,10 @@ impl NebulaWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // Private administrator windows have no public resident discovery path.
+        // 管理员通过现有同身份交接和托盘恢复，工作区仍不写入普通会话。
         if self.window_role != super::windowing::WindowRole::Regular
-            || crate::platform::elevation::requires_isolation()
+            || (crate::platform::elevation::requires_isolation()
+                && !crate::platform::elevation::is_elevated().is_ok_and(|value| value))
         {
             return false;
         }

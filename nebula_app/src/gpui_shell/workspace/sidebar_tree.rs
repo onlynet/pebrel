@@ -83,11 +83,30 @@ pub(super) fn tree_resting_activity(
 }
 
 impl NebulaWorkspace {
-    pub(super) fn render_sidebar_tree(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// 状态槽的徽章宽度测量。上游 v2.6.6 删掉了带 `window` 的
+    /// `shell_status_width`（侧栏改为只收 `cx` 渲染），但侧栏树的行布局仍在
+    /// build 时按徽章宽度预留状态槽，故本文件自带 `text_system` 版；度量口径
+    /// 与被删函数逐字一致（shape_line → ceil → clamp）。
+    pub(super) fn status_slot_width(
+        text_system: &gpui::WindowTextSystem,
+        tag: Option<&SharedString>,
+        family: &SharedString,
+        size_px: f32,
+        minimum: f32,
+        maximum: f32,
+    ) -> f32 {
+        let Some(tag) = tag else { return minimum };
+        f32::from(tab_presentation::text_line_width(
+            text_system,
+            tag,
+            gpui::font(family.clone()),
+            px(size_px),
+        ))
+        .ceil()
+        .clamp(minimum, maximum.max(minimum))
+    }
+
+    pub(super) fn render_sidebar_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let row_pitch = self.tab_row_pitch();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -164,7 +183,6 @@ impl NebulaWorkspace {
                         branch,
                         *tabs,
                         *collapsed,
-                        window,
                         cx,
                     )
                     .into_any_element(),
@@ -219,16 +237,16 @@ impl NebulaWorkspace {
                 // 走 metadata 等宽）。两套互斥，Idle 不画文字。
                 let status_label = activity_status_label(activity, &language);
                 let status_width = match status_label {
-                    Some(label) => Self::shell_status_width(
-                        window,
+                    Some(label) => Self::status_slot_width(
+                        cx.text_system(),
                         Some(&SharedString::from(label)),
                         &chrome_family,
                         label_px * SIDEBAR_TAG_SCALE,
                         TAB_STATUS_SLOT_W,
                         row_w * 0.45,
                     ) + TAB_LABEL_ICON_W + 4.0,
-                    None => Self::shell_status_width(
-                        window,
+                    None => Self::status_slot_width(
+                        cx.text_system(),
                         shell_tag.as_ref(),
                         &metadata_family,
                         label_px * SIDEBAR_TAG_SCALE,

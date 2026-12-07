@@ -366,7 +366,7 @@
       "checking_for_updates": "更新を確認中…",
       "new_version_available": "新しいバージョン",
       "update_check_failed": "更新の確認に失敗しました",
-      "gpu_accelerated_terminal_windows": "GPU アクセラレーション対応ターミナル · Windows",
+      "gpu_accelerated_terminal": "GPU アクセラレーション対応ターミナル · {platform}",
       "version_and_updates": "バージョンと更新",
       "automatically_check_for_updates": "自動的に更新を確認",
       "update_channel": "更新チャネル",
@@ -479,6 +479,16 @@
       "defaults_restored_hosts_and_credentials_v2": "既定の設定に戻しました。ホストと資格情報は変更されていません。",
       "search_all_settings": "すべての設定を検索",
       "import_terminal_directory": "ターミナルのディレクトリをインポート…"
+    },
+    "nav": {
+      "workspace": "ワークスペース",
+      "connections": "接続",
+      "system": "システム",
+      "startup": "起動",
+      "alerts": "通知",
+      "completion": "補完",
+      "mouse_selection": "マウスと選択",
+      "tabs_windows": "タブとウィンドウ"
     }
   },
   "provider": {

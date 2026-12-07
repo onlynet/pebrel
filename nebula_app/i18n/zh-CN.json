@@ -26,6 +26,7 @@
     "fold_collapse": "收起中间 {count} 行",
     "view": "视图",
     "raw": "原文",
+    "no_output": "没有输出",
     "copy": "复制原文",
     "copied": "已复制",
     "filter": "筛选数据行…",
@@ -142,7 +143,10 @@
   },
   "tray": {
     "show": "显示 Pebrel",
-    "quit": "退出"
+    "quit": "退出",
+    "agent_waiting": "{agent} — 等待输入",
+    "tip_waiting": "Pebrel — {count} 个 agent 等待输入",
+    "tip_running": "Pebrel — {count} 个 agent 运行中"
   },
   "sidebar": {
     "current_tasks": "当前任务",
@@ -238,7 +242,9 @@
     },
     "opacity": {
       "title": "窗口背景不透明度",
-      "description": "同步调整终端和设置页背景；数值越低越透明，文字不变。"
+      "description": "调整终端背景；数值越低越透明，文字不变。",
+      "follow": "设置页跟随窗口背景不透明度",
+      "follow_description": "同时淡化设置导航和卡片，0% 时背景完全透明，文字和控件保持可见。默认关闭以保持可读性。"
     },
     "quick_terminal_unavailable": "全局快捷键注册失败：{error}。请启用桌面的 GlobalShortcuts portal，或从托盘打开 Pebrel。",
     "completion": {
@@ -573,7 +579,8 @@
       "choose_folder": "选择包含 plugin.toml 的插件文件夹",
       "refresh": "刷新",
       "loading": "正在读取已安装的插件…",
-      "empty": "还没有安装插件。选择一个插件文件夹来安装。",
+      "empty": "尚未载入任何扩展插件",
+      "empty_hint": "选择包含 plugin.toml 的本地插件目录进行安装。",
       "failed": "插件操作失败：{error}",
       "installed": "已安装 {name}。",
       "themes_added": "自带的 {total} 个主题中有 {count} 个已在主题库里。",
@@ -595,7 +602,7 @@
       "checking_for_updates": "正在检查更新…",
       "new_version_available": "发现新版本",
       "update_check_failed": "检查失败",
-      "gpu_accelerated_terminal_windows": "GPU 加速终端 · Windows",
+      "gpu_accelerated_terminal": "GPU 加速终端 · {platform}",
       "version_and_updates": "版本与更新",
       "automatically_check_for_updates": "自动检查更新",
       "update_channel": "更新通道",
@@ -697,9 +704,12 @@
       "restores_tabs_layout_and_directories": "恢复标签、布局和目录，不恢复原进程。",
       "restored_tabs_start_new_shells": "恢复的标签会启动新的 Shell，不会让已结束的程序继续运行。",
       "continues_the_previous_conversation_when": "恢复 AI 标签时，继续上次的对话。",
-      "shows_ai_session_status_in": "在通知区域查看 AI 会话状态。"
+      "shows_ai_session_status_in": "在通知区域查看 AI 会话状态。",
+      "tab_titles_stay_on_the_directory": "标签显示当前目录或 SSH 主机。",
+      "tab_titles_host_and_task": "SSH 标签显示保存的主机名或地址。悬停标签可查看当前 AI 任务。"
     },
     "pane": {
+      "keep_tab_titles": "标签标题保留目录名或主机名",
       "restore_default": "还原为默认值",
       "hide_details": "收起说明",
       "more_details": "详细说明",
@@ -713,6 +723,16 @@
       "aiapi_headline": "感谢 AIAPI 对本项目的强力支持！",
       "aiapi_description": "AIAPI 致力于打造全网最稳定的 AI 模型中转站，面向个人开发者、技术团队与企业提供一站式统一接口。我们主打满血 Claude、满血 GPT 等顶尖模型，坚持原汁原味、绝不降智、不掺一滴水。依托动态多路调度保障高可用，性能、响应耗时与账单全程透明；配备顶级售后团队，问题极速响应、全程保驾护航。根据模型与路由策略，调用成本比官方基准价直降 40%–98%。",
       "visit": "立即访问并注册"
+    },
+    "nav": {
+      "workspace": "工作区",
+      "connections": "连接",
+      "system": "系统",
+      "startup": "启动",
+      "alerts": "提醒",
+      "completion": "补全",
+      "mouse_selection": "鼠标与选区",
+      "tabs_windows": "标签与窗口"
     }
   },
   "provider": {
@@ -884,7 +904,7 @@
     "image_paste_failed": "无法粘贴图片：{error}",
     "image_paste_busy": "上一张图片仍在处理。",
     "image_paste_expired": "当前输入状态已改变，已取消图片粘贴。",
-    "image_paste_limit": "当前标签页的临时图片已达到上限。",
+    "image_paste_limit": "加入此图片会超过窗格 128 MiB 的暂存上限，请等当前任务结束、文件清理后重试。",
     "image_paste_disconnected": "请先连接 SSH 会话再粘贴图片。",
     "sent_to": "已发送到 {target}",
     "yes": "是",
@@ -1003,6 +1023,7 @@
     "back_to_root": "返回全部命令",
     "group_count": "{count} 条命令",
     "add_group": "新建分组",
+    "rename_group": "重命名分组",
     "group_name": "分组名称",
     "builtin_group": "内置命令",
     "ungrouped": "未分组",
@@ -1514,6 +1535,9 @@
     "managed_unknown": "尚未识别此安装的来源。请通过原安装渠道更新；此副本已停用普通安装器更新。",
     "downloading_hint": "正在后台下载并校验适用于此设备的更新安装包。",
     "no_verified_package": "此版本没有适用于此设备的可验证安装包，请打开发布页手动下载。",
+    "download_zip": "下载 ZIP",
+    "portable_hint": "便携版需手动更新。下载 ZIP 后退出 Pebrel，再将新版完整解压到新目录。",
+    "portable_missing_zip": "便携版需手动更新。请到发布页查找与此设备架构匹配的 ZIP。",
     "check_fallback_failed": "GitHub API 访问受限（HTTP {status}），备用发布页查询也失败了：{error}。请稍后重试或打开发布页。",
     "check_unrecognized_release": "官方发布页未返回可识别的稳定版本，请稍后重试或打开发布页。",
     "installation_failed": "更新安装失败",
@@ -1646,6 +1670,18 @@
   "files.path_choose": "选择目录",
   "files.path_open": "打开目录",
   "files.path_failed": "无法打开这个目录：{error}",
+  "tab_sleep": {
+    "action": "休眠标签",
+    "automatic": "自动休眠后台标签",
+    "automatic_help": "本地后台标签空闲到指定时长后释放 Shell。仍有运行任务或未提交输入的标签会保持运行。",
+    "off": "关闭",
+    "after_minutes": "{minutes} 分钟后",
+    "status": "标签已休眠",
+    "wake": "唤醒标签",
+    "busy": "请让 Shell 回到新的空提示符并结束所有任务，再休眠此标签。",
+    "history_truncated": "标签已休眠，仅保留最近的终端输出。",
+    "wake_failed": "无法在原目录启动 Shell，标签仍处于休眠状态。"
+  },
   "tab_menu": {
     "fork_ai_session": "分叉 AI 会话",
     "move_to_new_window": "移到新窗口",
@@ -1657,6 +1693,29 @@
     "tab_color": "标签颜色"
   },
   "chrome": {
+    "tab_grouping": {
+      "label": "标签分组",
+      "section": "分组",
+      "none": "不分组",
+      "project": "按项目目录",
+      "shell": "按 Shell",
+      "agents": "Agents",
+      "terminal": "终端",
+      "files": "文件",
+      "order_section": "排序",
+      "order_created": "按创建顺序",
+      "order_recent": "最近使用",
+      "order_manual": "手动排序",
+      "order_default": "默认",
+      "divider_insert": "插入分隔线",
+      "divider_remove": "移除分隔线",
+      "divider_below": "当前标签下方",
+      "divider_ungrouped": "仅限不分组",
+      "divider_label": "分隔线",
+      "group_modifier": "Alt + 单击",
+      "collapse_all": "折叠所有分组",
+      "expand_all": "展开所有分组"
+    },
     "local_administrator": "本机 Pebrel 进程正以 Windows 管理员身份运行",
     "new_terminal_ctrl_shift_t": "新建终端 (Ctrl+Shift+T)",
     "more": "更多",
@@ -1687,7 +1746,8 @@
       "running_window_process": "{process} 仍在运行，关闭窗口会中止它。"
     },
     "close_window": {
-      "title": "关闭窗口？"
+      "title": "终止会话并关闭？",
+      "force": "强制关闭"
     },
     "close_pane": {
       "title": "关闭此分栏？"
@@ -1712,6 +1772,13 @@
     "upload_files": "上传文件",
     "upload_folder": "上传文件夹",
     "download": "下载到本地",
+    "delete_selection": "删除选中的远端项目",
+    "delete_title": "删除 {count} 个远端项目？",
+    "delete_body": "所选远端项目将被永久删除。",
+    "delete_folder_body": "所选远端项目将被永久删除。只能删除空文件夹。",
+    "deleting": "正在删除远端项目…",
+    "delete_changed": "{name} 已在服务器上发生变化，请核对刷新的列表后再删除。",
+    "delete_failed": "无法删除 {name}：{error}",
     "copy_item": "复制远端项目",
     "paste_here": "粘贴到当前远端目录",
     "skip_unchanged": "跳过未变",
@@ -1726,6 +1793,11 @@
     "clear_selection": "清空选择（Esc）"
   },
   "backup_flow": {
+    "storage_node": "备份存储节点",
+    "storage_off": "尚未配置存储",
+    "storage_off_hint": "可以配置服务器或文件夹，也可以直接在下方导出本地备份。",
+    "configure_node": "配置节点",
+    "local_archive": "密钥与本地归档",
     "password_notice": "Pebrel 不把这个密码写到磁盘，只在本次运行期间留在内存里，下次启动后第一次备份时再问。忘了它，已有的备份就解不开了。",
     "connect_provider": "连接{provider}",
     "address_label": "地址",
@@ -1959,14 +2031,17 @@
       "skipped": "有 {count} 个条目无法读取，已隐藏。",
       "retry": "重试",
       "install": "安装",
-      "installing": "正在安装…",
+      "installing": "正在校验并安装…",
+      "downloading": "下载中 {percent}%",
+      "preview_loading": "正在加载预览…",
+      "previewing": "正在预览",
       "installed": "已安装",
       "select": "预览",
       "install_version": "安装 {version}",
       "author": "作者 {author}",
       "download_size": "下载 {size}",
       "no_preview": "暂无预览图",
-      "notice": "来自 pebrel-community/themes 社区目录。下载内容会按目录登记的 SHA-256 校验，只加入主题库，不会自动应用。",
+      "notice": "来自 pebrel-community/themes。安装后可预览，确认使用才会应用。",
       "added": "{name} 已加入主题库。可以在这里预览，满意后点「使用此主题」。",
       "install_failed": "无法安装 {name}：{error}",
       "error": {
