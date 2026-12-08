@@ -64,7 +64,7 @@
     行级核对排除（相对 v2.6.6 的 fork 增删行集合与 main 线逐行一致，v261 增量
     与 diff 浮层提交组的新增行在 HEAD 全部存在）。
 - 2026-12-08 两处调整（用户裁定；`feat/sidebar_tree_v266r`，已提交 f078ac94 /
-  c4b50751，未推送）：
+  c4b50751）：
   - 侧栏：「当前任务」分区头钉在滚动列表上方、不随列表滚动（滚动后右侧
     +/⋯ 留在原位可点），与「最近任务」折叠时的钉底分区头同一做法；行模型
     删去 `SidebarRow::TabsSectionHeader`，滚动窗口 / thumb / 树线几何随之少
@@ -82,7 +82,7 @@
     --tests --locked` 0 error；fmt 0 差异；platform cfg 456/459；
     `check_architecture.py --base v2.6.6` 0 ERROR。
   - 待办：无。两处调整已随 12-08 的 release 二进制由用户实机验收通过。
-- 2026-12-08 侧栏组置顶与整组拖动（用户裁定；同分支，未提交）：
+- 2026-12-08 侧栏组置顶与整组拖动（用户裁定；同分支，已提交 f98e8332）：
   - 「项目/分支」组头可整组拖动换位：只有组头是把手，落点只在组的前后（指到
     组内任务上也只落组边界），拖动时画一条亮横线；本地组与同一 SSH 主机下的
     子组各在自己的容器内换位。
@@ -99,7 +99,7 @@
     并行（干净 HOME）3239 条 = 3194 过 / 3 败 / 42 ignored，3 败即 12-07 的本机
     环境项；`cargo check --tests --locked` 0 error；fmt 0 差异；platform cfg
     456/459；`check_architecture.py --base v2.6.6` 0 ERROR。
-  - 待办：本项代码未提交；列表溢出时拖动不会自动滚动，要先把目标组滚进来；
+  - 待办：列表溢出时拖动不会自动滚动，要先把目标组滚进来；
     `task_groups.rs` 已 1920 行，再加工要先按职责拆。
 - 2026-12-08 产物（12:14，c4b50751 + 未提交的组置顶 / 拖动改动）：用户在
   release 二进制上实机验收通过上述三项后打包。`dist/Pebrel-v2.6.6-macos-x64.dmg`
@@ -109,8 +109,7 @@
   bundle id、x86_64、codesign、`--version` 输出 `Pebrel 2.6.6 (c4b50751)`），
   干净 detach。12-07 的包改名保留为 `dist/Pebrel-v2.6.6-macos-x64-2a2224e8.dmg`
   / `dist/Pebrel-v2.6.6-2a2224e8.app`。
-- 2026-12-08 修复 SSH 连接不入池（同主机重复弹密码；同分支，已提交 968901e1，
-  未推送）：
+- 2026-12-08 修复 SSH 连接不入池（同主机重复弹密码；同分支，已提交 968901e1）：
   - 现象：同一主机新建任务弹两次密码，启动恢复时每个任务各弹一次、最后再多
     一次——12-07 待办里的「SSH 首连只弹一次密码」实机验收未通过即此项。
   - 根因：上游 v2.6.6 的 `connect_shell` 只在 `allows_auxiliary_channels` 时把
@@ -130,7 +129,7 @@
     0 error；fmt 0 差异；platform cfg 456/459；
     `check_architecture.py --base v2.6.6` 0 ERROR；`nebula-settings` 115 过、
     `nebula_terminal` 484 过。
-  - 待办：实机验收（同主机新建任务一次密码、恢复 N 个任务一次密码）。
+  - 待办：无。已由用户实机验收通过。
 - 2026-12-08 产物（15:08，968901e1 clean）：`dist/Pebrel-v2.6.6-macos-x64.dmg`
   （48465322 B ≈ 46 MB，SHA256
   `a4b92e548a5f33c26290c5bc993ddb67b8c5123dba38f019c244ecb3f1c69c6a`）与散装
@@ -139,7 +138,7 @@
   `Pebrel 2.6.6 (968901e1)` 与 HEAD 一致），干净 detach。未做进程存活验证；
   散装 `dist/Pebrel.app` 未被 `open` 启动。12:14 的包改名保留为
   `dist/Pebrel-v2.6.6-macos-x64-c4b50751.dmg` /
-  `dist/Pebrel-v2.6.6-c4b50751.app`。
+  `dist/Pebrel-v2.6.6-c4b50751.app`。分支已推送到 origin（968901e1 起）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 
