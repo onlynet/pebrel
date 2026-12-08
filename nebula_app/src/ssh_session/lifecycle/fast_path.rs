@@ -596,6 +596,11 @@ async fn apply(
 
 /// 在已占住的 PTY 通道上发免 python 分派请求：exec + 等一次 Success + 初始
 /// cd；被拒即整体失败（调用方决定重装、委托还是退回普通 shell）。
+///
+/// 成功即标记连接可开辅助通道：上游 `connect_shell` 只在
+/// `allows_auxiliary_channels` 时把新连接发布进池，同主机的后续任务与后台
+/// exec 都靠这条池条目复用认证。能走到这里说明本连接已开过 SFTP / exec
+/// 辅助通道，或同 pool_key 的早前连接确认过安装。
 async fn dispatch_on(
     channel: &mut super::ShellChannel,
     root: &str,
@@ -607,6 +612,7 @@ async fn dispatch_on(
     if let Some(command) = super::super::initial_remote_cd_command(remote_cwd) {
         channel.data_bytes(command).await?;
     }
+    channel.allows_auxiliary_channels = true;
     Ok(())
 }
 

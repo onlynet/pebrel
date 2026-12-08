@@ -1774,3 +1774,41 @@ fn concurrent_cold_panes_keep_their_channels_and_publish_only_a_ready_transport(
         fixture.forget(&second.session).await;
     });
 }
+
+/// 快路径分派成功的连接必须发布进池：上游 `connect_shell` 只在
+/// `allows_auxiliary_channels` 时发布，而 single-flight 的等待者与后台 exec
+/// （侧栏分支探测、cwd 跟随）都靠这条池条目复用认证——缺了它，同主机的
+/// 每个任务各自重新认证、各弹一次密码。缓存命中与 python 安装两条成功分支
+/// 都过 `dispatch_on`；SFTP 直装（loopback 对端不支持写）走同一分派点。
+#[test]
+fn fast_path_success_publishes_the_transport_for_later_panes() {
+    check(async {
+        for (seed, label) in [(true, "cache hit"), (false, "python install")] {
+            let fixture = Fixture::new(Mode::Integration).await;
+            let key = fixture.route.pool_key();
+            if seed {
+                super::fast_path::cache_seed_for_tests(&key, "/test");
+            }
+            assert!(super::super::pool::cached(&key).await.is_none(), "{label}: cold pool");
+            let (first, mut first_shell, _) =
+                connect_shell(&fixture.route, size(), None, None, &Events::default())
+                    .await
+                    .unwrap();
+            assert!(!first.reused, "{label}: the first pane authenticates");
+            assert!(first_shell.allows_auxiliary_channels, "{label}: shareable transport");
+            let pooled = super::super::pool::cached(&key)
+                .await
+                .unwrap_or_else(|| panic!("{label}: the transport must be published"));
+            assert!(Arc::ptr_eq(&pooled.session, &first.session), "{label}: same transport");
+            let (second, mut second_shell, _) =
+                connect_shell(&fixture.route, size(), None, None, &Events::default())
+                    .await
+                    .unwrap();
+            assert!(second.reused, "{label}: the second pane reuses the transport");
+            assert!(Arc::ptr_eq(&second.session, &first.session), "{label}: same transport");
+            first_shell.finish().await.unwrap();
+            second_shell.finish().await.unwrap();
+            fixture.forget(&first.session).await;
+        }
+    });
+}
