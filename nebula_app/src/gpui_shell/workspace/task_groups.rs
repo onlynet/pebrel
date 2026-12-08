@@ -1,6 +1,7 @@
-//! 侧栏统一列表的行模型：两个分区（当前任务/最近任务）的分区头、项目组
-//! 头与条目全部展开成**一个** [`SidebarRow`] 序列，由单一窗口化滚动容器
-//! 消费（见 [`NebulaWorkspace::sidebar_list_rows`]）。
+//! 侧栏统一列表的行模型：项目组头与条目、「最近任务」分区的分区头与条目
+//! 全部展开成**一个** [`SidebarRow`] 序列，由单一窗口化滚动容器消费（见
+//! [`NebulaWorkspace::sidebar_list_rows`]）；「当前任务」分区头不进列表，
+//! 钉在滚动区上方。
 //!
 //! TABS 分组由 pane 的 cwd 派生：同一 git 仓库（或同一 cwd）的 tab 归一组，
 //! 组头带项目名、分支 chip 与折叠箭头。组不是用户数据，**不参与 tab 顺序**；
@@ -360,11 +361,6 @@ pub(super) struct LocalProject {
 /// 侧栏列表的一行：分区头、主机头、项目组头或条目（tab / 最近会话）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum SidebarRow {
-    /// 「当前任务」分区头（列表首行）。
-    TabsSectionHeader {
-        count: usize,
-        collapsed: bool,
-    },
     /// 「SSH 主机」子分区头（本地段之后）：折叠时收起所有主机块，只留本行。
     SshSectionHeader {
         /// SSH 段 tab 总数（所有主机之和）。
@@ -587,9 +583,9 @@ pub(super) fn grouped_rows(
 
 pub(super) fn row_height(row: &SidebarRow, metrics: &RowMetrics) -> f32 {
     match row {
-        SidebarRow::TabsSectionHeader { .. }
-        | SidebarRow::RecentSectionHeader { .. }
-        | SidebarRow::SshSectionHeader { .. } => SECTION_HEADER_H,
+        SidebarRow::RecentSectionHeader { .. } | SidebarRow::SshSectionHeader { .. } => {
+            SECTION_HEADER_H
+        },
         SidebarRow::GroupHeader { .. }
         | SidebarRow::RecentGroupHeader { .. }
         | SidebarRow::HostHeader { .. } => GROUP_HEADER_H,
@@ -608,9 +604,9 @@ pub(super) fn rows_total_height(heights: &[f32], gap: f32) -> f32 {
 }
 
 /// 从 `start` 行起连续几行放得进视口。窗口长度必须按起始行现算：行高不均，
-/// 同样行数在顶部（两条 26px 的头）放得下、在纯条目区就放不下，拿顶部的
-/// 行数套每个位置会让末位窗口伸出视口（2026-11-28 报：滚到底最后一行被
-/// 裁）。放不下一行就是 0，**绝不**退成一行；未量到高度（<= 1px）先展示到
+/// 同样行数在两条 26px 的头相邻处（「SSH 主机」子分区头接主机头）放得下、
+/// 在纯条目区就放不下，拿那儿的行数套每个位置会让末位窗口伸出视口
+/// （2026-11-28 报：滚到底最后一行被裁）。放不下一行就是 0，**绝不**退成一行；未量到高度（<= 1px）先展示到
 /// 末尾，折叠动画的裁剪高度绝不写回窗口——否则混合行高下同样会把列表锁死
 /// 成零行。
 pub(super) fn rows_fit_from(heights: &[f32], start: usize, avail_h: f32, gap: f32) -> usize {
@@ -847,15 +843,14 @@ impl NebulaWorkspace {
         grouped_rows(&infos, &self.sidebar_groups.collapsed, self.ssh_section_collapsed)
     }
 
-    /// 统一侧栏列表的行模型：两个分区头与其内容展开成**一个**序列，由单一
-    /// 窗口化滚动容器消费。分区折叠只是行数变化，不再有独立的动画槽位。
-    /// 例外：「最近任务」**折叠时**分区头不进列表，由侧栏根钉在滚动区底部
-    /// （用户 10-10 裁定：收起即沉底，不占列表顶部位置）。
+    /// 统一侧栏列表的行模型：当前任务的组头与条目、「最近任务」分区的分区头
+    /// 与条目展开成**一个**序列，由单一窗口化滚动容器消费。分区折叠只是行数
+    /// 变化，不再有独立的动画槽位。两个例外都不进列表、由侧栏根钉住：
+    /// 「当前任务」分区头钉在滚动区**上方**（用户 2026-12-08 裁定：列表滚动
+    /// 后右侧 +/⋯ 仍留在原位可点）；「最近任务」**折叠时**分区头钉在滚动区
+    /// **底部**（用户 10-10 裁定：收起即沉底，不占列表顶部位置）。
     pub(super) fn sidebar_list_rows(&self, cx: &App) -> Vec<SidebarRow> {
-        let mut rows = vec![SidebarRow::TabsSectionHeader {
-            count: self.tabs.len(),
-            collapsed: self.tabs_section_collapsed,
-        }];
+        let mut rows = Vec::new();
         if !self.tabs_section_collapsed {
             rows.extend(self.sidebar_rows(cx));
         }
@@ -1495,9 +1490,9 @@ mod tests {
         assert_eq!(reveal_row(4, 2, &mixed, 150.0, 8.0), 3);
     }
 
+    /// 组头 + 两条任务：「当前任务」分区头钉在列表外，组头就是列表首行。
     fn guide_rows() -> Vec<SidebarRow> {
         vec![
-            SidebarRow::TabsSectionHeader { count: 3, collapsed: false },
             SidebarRow::GroupHeader {
                 key: "D:/repo".into(),
                 name: "D:/repo".into(),
@@ -1531,8 +1526,8 @@ mod tests {
         let l1 = find("l1", 0);
         assert_eq!(l1.bounds.0, TREE_X_L1);
         assert_eq!(l1.bounds.2, GUIDE_THICKNESS);
-        assert_eq!(l1.bounds.1, offsets[1] + GROUP_HEADER_H * 0.5);
-        assert_eq!(l1.bounds.1 + l1.bounds.3, offsets[3] + elbow_dy);
+        assert_eq!(l1.bounds.1, offsets[0] + GROUP_HEADER_H * 0.5);
+        assert_eq!(l1.bounds.1 + l1.bounds.3, offsets[2] + elbow_dy);
         // 任务肘形：横臂从一级竖线指向图标列左缘前 4px（用户 10-19 裁定：
         // 与摘要肘形同一呼吸间距，不再贴住图标）。
         assert_eq!(guides.iter().filter(|g| g.kind == "elbow").count(), 2);
@@ -1540,19 +1535,19 @@ mod tests {
         assert_eq!(elbow0.bounds.0, TREE_X_L1);
         assert_eq!(elbow0.bounds.2, tree_icon_left() - 4.0 - TREE_X_L1);
         assert_eq!(elbow0.bounds.3, GUIDE_THICKNESS);
-        assert_eq!(elbow0.bounds.1 + GUIDE_THICKNESS * 0.5, offsets[2] + elbow_dy);
+        assert_eq!(elbow0.bounds.1 + GUIDE_THICKNESS * 0.5, offsets[1] + elbow_dy);
         // 摘要悬挂竖线：任务肘形交点 → 摘要肘形；摘要肘形横臂指向摘要首行
         // （终点在摘要文字左缘左侧 4px）。
         assert_eq!(guides.iter().filter(|g| g.kind == "sumv").count(), 2);
         assert_eq!(guides.iter().filter(|g| g.kind == "sume").count(), 2);
         let sumv0 = find("sumv", 0);
         assert_eq!(sumv0.bounds.0, TREE_X_L2);
-        assert_eq!(sumv0.bounds.1, offsets[2] + elbow_dy);
-        assert_eq!(sumv0.bounds.1 + sumv0.bounds.3, offsets[2] + summary_dy);
+        assert_eq!(sumv0.bounds.1, offsets[1] + elbow_dy);
+        assert_eq!(sumv0.bounds.1 + sumv0.bounds.3, offsets[1] + summary_dy);
         let sume0 = find("sume", 0);
         assert_eq!(sume0.bounds.0, TREE_X_L2);
         assert_eq!(sume0.bounds.2, tree_text_left() - 4.0 - TREE_X_L2);
-        assert_eq!(sume0.bounds.1 + GUIDE_THICKNESS * 0.5, offsets[2] + summary_dy);
+        assert_eq!(sume0.bounds.1 + GUIDE_THICKNESS * 0.5, offsets[1] + summary_dy);
     }
 
     #[test]
@@ -1562,20 +1557,20 @@ mod tests {
         let heights: Vec<f32> = rows.iter().map(|row| row_height(row, &metrics)).collect();
         let offsets = row_top_offsets(&heights, 8.0);
         // 视口只露出一级竖线的前 5px：底被夹到视口高，仍存在。竖线顶在
-        // offsets[1]+13=47（分区头 26 + gap 8 + 组头半高 13）、底在末子
-        // 肘形 155，视口 60 → 段 [47, 60]。
+        // offsets[0]+13=13（组头半高 13）、底在末子肘形 121，视口 60 →
+        // 段 [13, 60]。
         let tiny = tree_guides(&rows, &offsets, 0.0, 60.0, &metrics);
         let l1 = tiny.iter().find(|guide| guide.kind == "l1").expect("clipped l1");
-        assert_eq!(l1.bounds.1, 47.0);
+        assert_eq!(l1.bounds.1, 13.0);
         assert_eq!(l1.bounds.1 + l1.bounds.3, 60.0);
         // 组头滚出窗口（first_visible_top 下移）：竖线顶按视口夹取，不出现
         // 负坐标段。
-        let scrolled = tree_guides(&rows, &offsets, offsets[2], f32::INFINITY, &metrics);
+        let scrolled = tree_guides(&rows, &offsets, offsets[1], f32::INFINITY, &metrics);
         assert!(scrolled.iter().all(|guide| guide.bounds.1 >= 0.0));
         // 折叠组没有子行 → 不产出任何线段。
         let mut collapsed_rows = guide_rows();
-        collapsed_rows.truncate(2);
-        collapsed_rows[1] = SidebarRow::GroupHeader {
+        collapsed_rows.truncate(1);
+        collapsed_rows[0] = SidebarRow::GroupHeader {
             key: "D:/repo".into(),
             name: "D:/repo".into(),
             branch: None,
@@ -1598,7 +1593,6 @@ mod tests {
     fn tree_guides_skip_host_headers_but_keep_nested_project_elbows() {
         let metrics = RowMetrics::new(DensityName::Standard, 15.0);
         let rows = vec![
-            SidebarRow::TabsSectionHeader { count: 2, collapsed: false },
             SidebarRow::HostHeader {
                 key: "ssh:build@10.0.0.7".into(),
                 name: "build@10.0.0.7".into(),
@@ -1634,8 +1628,8 @@ mod tests {
         assert_eq!(sumv0.bounds.0, TREE_X_L2);
         // 主机折叠：整块不产线段。
         let mut collapsed = rows.clone();
-        collapsed.truncate(2);
-        collapsed[1] = SidebarRow::HostHeader {
+        collapsed.truncate(1);
+        collapsed[0] = SidebarRow::HostHeader {
             key: "ssh:build@10.0.0.7".into(),
             name: "build@10.0.0.7".into(),
             tabs: 2,

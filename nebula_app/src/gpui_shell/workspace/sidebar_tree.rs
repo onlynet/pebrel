@@ -145,8 +145,8 @@ impl NebulaWorkspace {
             .map(|d| (d.source, Self::drag_slot(d, self.tabs.len()), d.offset));
         let items_running = std::cell::Cell::new(false);
 
-        // 统一行模型（两个分区头 + 组头 + 条目）与变节距窗口：render 路径
-        // 只做内存推导。
+        // 统一行模型（组头 + 条目，含最近任务分区；「当前任务」分区头钉在
+        // 列表外）与变节距窗口：render 路径只做内存推导。
         let rows = self.sidebar_list_rows(cx);
         let (heights, offsets) = self.rows_geometry(&rows, cx);
         let row_window = self.rows_window(&rows, &heights);
@@ -170,9 +170,6 @@ impl NebulaWorkspace {
                 task_groups::row_index_visible(*row_ix, row_window.scroll, row_window.show)
             })
             .map(|(row_ix, row)| match row {
-                SidebarRow::TabsSectionHeader { count, collapsed } => self
-                    .render_tabs_section_header(row_w, *count, *collapsed, cx)
-                    .into_any_element(),
                 SidebarRow::SshSectionHeader { count, collapsed } => {
                     self.render_ssh_section_header(row_w, *count, *collapsed, cx).into_any_element()
                 },
@@ -664,6 +661,15 @@ impl NebulaWorkspace {
             .on_mouse_move(cx.listener(|this, event, window, cx| {
                 this.update_tab_drag(event, window, cx);
             }))
+            // 「当前任务」分区头不进滚动列表，钉在列表上方（用户 2026-12-08
+            // 裁定：列表滚动后右侧 +/⋯ 仍留在原位可点，同「最近任务」折叠时
+            // 的钉底分区头）。
+            .child(self.render_tabs_section_header(
+                row_w,
+                self.tabs.len(),
+                self.tabs_section_collapsed,
+                cx,
+            ))
             .child(self.wrap_rows_scroll_list(items, guides, bar, cx))
             // 「最近任务」折叠时不进滚动列表：分区头钉在滚动区底部
             // （列表 flex_1 把它压到底）。
@@ -675,8 +681,8 @@ impl NebulaWorkspace {
     }
 
     /// 「当前任务」分区头行：折叠箭头 + 标题 + 计数 + 悬停 +/⋯ 动作钮。
-    /// 统一列表的首行；行宽显式像素（同条目行的教训，容器 overflow_hidden
-    /// 下 w_full 会回落 shrink-to-fit）。
+    /// 钉在滚动列表上方、不随列表滚动；行宽显式像素（同条目行的教训，容器
+    /// overflow_hidden 下 w_full 会回落 shrink-to-fit）。
     fn render_tabs_section_header(
         &self,
         row_w: f32,

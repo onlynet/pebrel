@@ -1058,7 +1058,6 @@ mod ssh_sidebar_group_tests {
                 let rows = workspace.sidebar_list_rows(cx);
                 let summary: Vec<String> = rows
                     .iter()
-                    .filter(|row| !matches!(row, SidebarRow::TabsSectionHeader { .. }))
                     .map(|row| match row {
                         SidebarRow::SshSectionHeader { count, .. } => {
                             format!("ssh-section {count}")
@@ -1124,14 +1123,15 @@ mod ssh_sidebar_group_tests {
             let workspace = workspace.read(cx);
             {
                 let rows = workspace.sidebar_list_rows(cx);
-                // 纯 SSH 场景：分区头之后先出「SSH 主机」子分区头（无分隔行）。
-                assert!(matches!(rows[1], SidebarRow::SshSectionHeader { count: 1, .. }));
+                // 纯 SSH 场景：列表首行即「SSH 主机」子分区头（「当前任务」
+                // 分区头钉在列表外；无分隔行）。
+                assert!(matches!(rows[0], SidebarRow::SshSectionHeader { count: 1, .. }));
                 assert!(matches!(
-                    rows[2],
+                    rows[1],
                     SidebarRow::HostHeader { ref key, tabs: 1, .. }
                         if key.as_ref() == "ssh:build@example.test"
                 ));
-                match &rows[3] {
+                match &rows[2] {
                     SidebarRow::GroupHeader { key, name, tabs, .. } => {
                         assert_eq!(
                             key.as_ref(),
@@ -1147,7 +1147,7 @@ mod ssh_sidebar_group_tests {
                     },
                     other => panic!("expected a fallback subgroup header, got {other:?}"),
                 }
-                assert!(matches!(rows[4], SidebarRow::Tab { ix: 0 }));
+                assert!(matches!(rows[3], SidebarRow::Tab { ix: 0 }));
             }
         });
     }
@@ -1532,12 +1532,12 @@ mod ssh_sidebar_group_tests {
         let workspace = workspace.unwrap();
         window.update(|_, cx| {
             workspace.update(cx, |workspace, cx| {
-                // 展开态：本地组在上、SSH 子分区头、主机块在下。
+                // 展开态：本地组在上、SSH 子分区头、主机块在下（「当前任务」
+                // 分区头钉在列表外，不占行）。
                 let rows = workspace.sidebar_list_rows(cx);
                 let kinds: Vec<&str> = rows
                     .iter()
                     .map(|row| match row {
-                        SidebarRow::TabsSectionHeader { .. } => "current",
                         SidebarRow::SshSectionHeader { .. } => "ssh-section",
                         SidebarRow::GroupHeader { .. } => "group",
                         SidebarRow::HostHeader { .. } => "host",
@@ -1545,15 +1545,11 @@ mod ssh_sidebar_group_tests {
                         _ => "other",
                     })
                     .collect();
-                assert_eq!(
-                    kinds,
-                    vec!["current", "group", "tab", "ssh-section", "host", "group", "tab"]
-                );
-                // 总折叠：本地 + SSH 全收起，只剩分区头。
+                assert_eq!(kinds, vec!["group", "tab", "ssh-section", "host", "group", "tab"]);
+                // 总折叠：本地 + SSH 全收起，列表无行（分区头在列表外）。
                 workspace.tabs_section_collapsed = true;
                 let rows = workspace.sidebar_list_rows(cx);
-                assert_eq!(rows.len(), 1);
-                assert!(matches!(rows[0], SidebarRow::TabsSectionHeader { count: 2, .. }));
+                assert!(rows.is_empty());
                 // SSH 段子分区头独立折叠：主机块收起，本地段不动。
                 workspace.tabs_section_collapsed = false;
                 workspace.ssh_section_collapsed = true;
@@ -1561,7 +1557,6 @@ mod ssh_sidebar_group_tests {
                 let kinds: Vec<&str> = rows
                     .iter()
                     .map(|row| match row {
-                        SidebarRow::TabsSectionHeader { .. } => "current",
                         SidebarRow::SshSectionHeader { .. } => "ssh-section",
                         SidebarRow::GroupHeader { .. } => "group",
                         SidebarRow::HostHeader { .. } => "host",
@@ -1569,7 +1564,7 @@ mod ssh_sidebar_group_tests {
                         _ => "other",
                     })
                     .collect();
-                assert_eq!(kinds, vec!["current", "group", "tab", "ssh-section"]);
+                assert_eq!(kinds, vec!["group", "tab", "ssh-section"]);
             });
         });
     }

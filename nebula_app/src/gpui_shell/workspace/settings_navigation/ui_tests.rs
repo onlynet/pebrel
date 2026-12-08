@@ -502,9 +502,9 @@ fn sidebar_scrolls_as_one_list_when_content_overflows(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    // 初态：首行分区头可见，末尾条目在折叠线以下。
+    // 初态：「当前任务」分区头钉在列表上方，末尾条目在折叠线以下。
     redraw(&mut cx);
-    assert!(cx.debug_bounds("sidebar-tabs-toggle").is_some(), "tabs section header drawn");
+    let pinned = tab_bounds("sidebar-tabs-toggle", &mut cx);
     assert!(cx.debug_bounds("recent-session-s-b-9").is_none(), "last entry starts below the fold");
 
     // 悬停 thumb 的绘制属于 paint 期 hover 求值，测试环境对该链路不稳定
@@ -514,7 +514,9 @@ fn sidebar_scrolls_as_one_list_when_content_overflows(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(anchor, None, Modifiers::default());
     redraw(&mut cx);
 
-    // 滚轮下滚：分区头滚出窗口、末尾条目滚入——两个分区在同一个列表里。
+    // 滚轮下滚：任务行从钉顶分区头下面滚出、末尾条目滚入——两个分区在同一
+    // 个列表里；分区头自己留在原位（用户 2026-12-08 裁定：滚动后右侧 +/⋯
+    // 仍可操作）。
     let wheel = |cx: &mut VisualTestContext, down: bool| {
         cx.simulate_event(gpui::ScrollWheelEvent {
             position: anchor,
@@ -530,21 +532,31 @@ fn sidebar_scrolls_as_one_list_when_content_overflows(cx: &mut TestAppContext) {
         wheel(&mut cx, true);
         redraw(&mut cx);
     }
+    let after = tab_bounds("sidebar-tabs-toggle", &mut cx);
+    assert_eq!(after.origin, pinned.origin, "the tabs section header stays pinned");
     assert!(
-        cx.debug_bounds("sidebar-tabs-toggle").is_none(),
-        "wheeling down scrolls the tabs section header out of the window"
+        cx.debug_bounds("sidebar-tab-0").is_none(),
+        "the task rows scroll out under the pinned header"
     );
     assert!(
         cx.debug_bounds("recent-session-s-b-9").is_some(),
         "the last entry scrolls into the window"
     );
+    let list_top = workspace.read_with(&cx, |workspace, _| workspace.tabs_list_origin.y);
+    assert!(
+        after.bottom() <= list_top,
+        "the pinned header sits above the scrolling list, never inside its clip"
+    );
 
-    // 滚回顶部：分区头回来。
+    // 滚回顶部：任务行回到分区头下面。
     for _ in 0..20 {
         wheel(&mut cx, false);
         redraw(&mut cx);
     }
-    assert!(cx.debug_bounds("sidebar-tabs-toggle").is_some(), "scrolling back restores the header");
+    assert!(
+        cx.debug_bounds("sidebar-tab-0").is_some(),
+        "scrolling back brings the first task row back under the header"
+    );
 
     // 收起最近任务分区后一屏可展示：即使指针仍在列表上，thumb 也不绘制
     // （不溢出时 overlay_scrollbar 返回 None）。
@@ -1127,13 +1139,14 @@ fn agent_sidebar_reveal_keeps_user_scroll_and_reveals_out_of_window(cx: &mut Tes
         workspace.tabs_position = nebula_settings::TabsPositionName::Sidebar;
         workspace.sync_settings_layout(false);
         // 模拟 render 探针量得的小视口（约 2 行）与用户滚到列表深处的
-        // 行口径位置。行模型：分区头 26 + 组头 26 + 6×条目；经典口径的
-        // max（6 任务 − 3 可见 = 3）与本侧行口径 3 巧合同值时旧 bug 不显，
-        // 故取 show=2 的视口让两口径上限分开（行 max 6 > 任务 max 3）。
+        // 行口径位置。行模型：组头 26 + 6×条目（「当前任务」分区头钉在列表
+        // 外，不占行）；经典口径的 max（6 任务 − 3 可见 = 3）与本侧行口径 3
+        // 巧合同值时旧 bug 不显，故取 show=2 的视口让两口径上限分开
+        // （行 max 5 > 任务 max 3）。
         workspace.tabs_viewport_h = 120.0;
         workspace.tabs_scroll = 3;
-        // 点击可见任务（Tab1 在窗口行 [3,5) 内）：滚动位置必须保持。
-        workspace.active = 1;
+        // 点击可见任务（Tab2 在窗口行 [3,5) 内）：滚动位置必须保持。
+        workspace.active = 2;
         workspace.reveal_active_tab(cx);
         assert_eq!(workspace.tabs_scroll, 3, "no legacy write-back in grouped mode");
         assert!(workspace.tabs_scroll_pending_reveal, "reveal deferred to render");
@@ -1152,7 +1165,7 @@ fn agent_sidebar_reveal_keeps_user_scroll_and_reveals_out_of_window(cx: &mut Tes
         let (heights, _) = workspace.rows_geometry(&rows, cx);
         assert_eq!(
             workspace.rows_window(&rows, &heights).scroll,
-            2,
+            1,
             "out-of-window active reveals"
         );
     });
