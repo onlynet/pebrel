@@ -109,6 +109,37 @@
   bundle id、x86_64、codesign、`--version` 输出 `Pebrel 2.6.6 (c4b50751)`），
   干净 detach。12-07 的包改名保留为 `dist/Pebrel-v2.6.6-macos-x64-2a2224e8.dmg`
   / `dist/Pebrel-v2.6.6-2a2224e8.app`。
+- 2026-12-08 修复 SSH 连接不入池（同主机重复弹密码；同分支，已提交 968901e1，
+  未推送）：
+  - 现象：同一主机新建任务弹两次密码，启动恢复时每个任务各弹一次、最后再多
+    一次——12-07 待办里的「SSH 首连只弹一次密码」实机验收未通过即此项。
+  - 根因：上游 v2.6.6 的 `connect_shell` 只在 `allows_auxiliary_channels` 时把
+    新连接发布进池，该标志由被 fork 快路径接管的 `open_shell_channel` 负责
+    置位，快路径三条成功分支从未置位，用户 pane 建立的连接永不入池，后续
+    任务与后台 exec 各自重新认证。不是合并冲突解错：`connect_shell` 与上游
+    字节一致，漏在 fork 接管函数的返回值标志。
+  - 修复：`fast_path::dispatch_on` 成功后置 `allows_auxiliary_channels = true`
+    （三条成功分支的唯一汇合点）；单通道网关退路与委托上游的路径不变。决策
+    记录：
+    `architecture/notes/nebula_app/ssh_session/2026-12-08-fast-path-publishes-pooled-transport.md`。
+  - 验证（本机）：新增 loopback 回归
+    `fast_path_success_publishes_the_transport_for_later_panes`（修复前失败于
+    标志位断言，修复后通过）；SSH 域定向 363 过 / 0 败；全量并行（干净 HOME）
+    3240 条 = 3195 过 / 3 败 / 42 ignored，3 败即 12-07 的本机环境项（flaky 项
+    单跑过）；`cargo check --tests --locked`（含 `--features gpui-test-support`）
+    0 error；fmt 0 差异；platform cfg 456/459；
+    `check_architecture.py --base v2.6.6` 0 ERROR；`nebula-settings` 115 过、
+    `nebula_terminal` 484 过。
+  - 待办：实机验收（同主机新建任务一次密码、恢复 N 个任务一次密码）。
+- 2026-12-08 产物（15:08，968901e1 clean）：`dist/Pebrel-v2.6.6-macos-x64.dmg`
+  （48465322 B ≈ 46 MB，SHA256
+  `a4b92e548a5f33c26290c5bc993ddb67b8c5123dba38f019c244ecb3f1c69c6a`）与散装
+  `dist/Pebrel.app`；挂载验收通过（最低系统 12.0、版本 2.6.6 build 1、
+  bundle id、两枚二进制 x86_64、codesign、`--version` 输出
+  `Pebrel 2.6.6 (968901e1)` 与 HEAD 一致），干净 detach。未做进程存活验证；
+  散装 `dist/Pebrel.app` 未被 `open` 启动。12:14 的包改名保留为
+  `dist/Pebrel-v2.6.6-macos-x64-c4b50751.dmg` /
+  `dist/Pebrel-v2.6.6-c4b50751.app`。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 
