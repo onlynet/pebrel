@@ -56,10 +56,32 @@
     散装 `dist/Pebrel.app`；挂载验收通过（最低系统 12.0、版本 2.6.6 build 1、
     codesign、`--version` 哈希与 HEAD 一致）。12-03 的 main 基线包保留为
     `dist/Pebrel-v2.6.6-macos-x64-main.dmg` / `dist/Pebrel-v2.6.6-main.app`。
-  - 待办：实机验收未做（设置页、分组树 / 经典列表切换、SSH 首连只弹一次密码、
-    WSL 来宾路径 chip 与 diff）；`v2.5.0-fork` 时期的旧版覆盖嫌疑文件未逐一复核
-    （`keyboard_bindings.rs` 及其测试、`launcher_menu/tests.rs`、
-    `terminal/element.rs`、`vcs_panel/list_model.rs` / `rows.rs`）。
+  - 待办：实机验收未做（设置页、分组树 / 经典列表切换、SSH 首连只弹一次
+    密码）；WSL 来宾路径（分组 chip、diff 取数、「新建任务」继承来宾目录）已于
+    2026-12-08 由用户在真实 WSL 环境验收通过。`v2.5.0-fork` 时期的旧版覆盖嫌疑
+    文件未逐一复核（`keyboard_bindings.rs` 及其测试、`launcher_menu/tests.rs`、
+    `terminal/element.rs`）；`vcs_panel/list_model.rs` / `rows.rs` 已于 2026-12-08
+    行级核对排除（相对 v2.6.6 的 fork 增删行集合与 main 线逐行一致，v261 增量
+    与 diff 浮层提交组的新增行在 HEAD 全部存在）。
+- 2026-12-08 两处调整（用户裁定；`feat/sidebar_tree_v266r`，未提交）：
+  - 侧栏：「当前任务」分区头钉在滚动列表上方、不随列表滚动（滚动后右侧
+    +/⋯ 留在原位可点），与「最近任务」折叠时的钉底分区头同一做法；行模型
+    删去 `SidebarRow::TabsSectionHeader`，滚动窗口 / thumb / 树线几何随之少
+    一行，按下标取行的测试整体前移。
+  - SSH 端口转发归属主机连接：同一目的地的全部任务（跨窗口）在「端口」弹窗
+    看到同一份转发并可增删；创建转发的任务关闭后转发保留，该主机最后一个
+    任务断开或关闭时随连接一起回收（挂在 `PaneLease` 使用计数上）；有转发的
+    主机上任务不休眠。决策记录见
+    `architecture/notes/nebula_app/ssh_session/2026-12-08-host-scoped-local-forwarding.md`
+    （替代 2026-09-26 的 pane 归属决定）。
+  - 验证（本机）：feature 版测试二进制（`--features gpui-test-support`）定向
+    225 条全过（行模型 / 滚动 / 分区头钉顶、转发登记与弹窗共享）；全量并行
+    （干净 HOME）3230 条 = 3184 过 / 4 败 / 42 ignored，4 败 = 12-07 的 3 个本机
+    环境项 + 1 条按下标取行的旧断言（已改，重链接后过）；`cargo check
+    --tests --locked` 0 error；fmt 0 差异；platform cfg 456/459；
+    `check_architecture.py --base v2.6.6` 0 ERROR。
+  - 待办：两处调整均未做实机验收（钉顶分区头上 +/⋯ 的悬停与命中、真实 SSH
+    主机上多任务共享 / 停止转发、关闭创建转发的任务后转发保留）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 

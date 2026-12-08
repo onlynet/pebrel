@@ -238,10 +238,11 @@ mod tests {
             cx.debug_bounds("confirm-dialog-ok").is_some(),
             "invalid input keeps the dialog open"
         );
-        owner.read_with(cx, |view, _| {
-            assert!(view.port_forward_task.is_none());
-            assert!(view.port_forwards.is_empty());
-        });
+        owner.read_with(cx, |view, _| assert!(view.port_forward_task.is_none()));
+        assert!(
+            crate::ssh_session::host_forwards::list("fixture@localhost").is_empty(),
+            "invalid input never starts a forward"
+        );
         let select_all = match crate::platform::Platform::current() {
             crate::platform::Platform::MacOS => "cmd-a",
             _ => "ctrl-a",
@@ -345,8 +346,11 @@ mod tests {
                 view.port_forward_task.is_none(),
                 "entity completion must release pending state before destination draw"
             );
-            assert!(view.port_forwards.is_empty());
         });
+        assert!(
+            crate::ssh_session::host_forwards::list("fixture@localhost").is_empty(),
+            "a refused forward is never registered"
+        );
         destination.update(|window, cx| {
             holder.update(cx, |holder, cx| {
                 holder.render_terminal = true;
@@ -372,6 +376,141 @@ mod tests {
         });
         destination.run_until_parked();
         assert!(owner.read_with(&destination, |view, _| view.port_forward_task.is_none()));
+    }
+
+    /// 占位转发：不绑监听，只带一条挂起任务（Drop 仍走 abort）。句柄取自
+    /// 一次性 current_thread 运行时。
+    fn probe_forward(
+        pool_key: &str,
+        local_port: u16,
+        remote_port: u16,
+    ) -> crate::ssh_session::LocalForward {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            async {
+                crate::ssh_session::LocalForward::probe(
+                    pool_key,
+                    local_port,
+                    remote_port,
+                    tokio::spawn(std::future::pending::<()>()),
+                )
+            },
+        )
+    }
+
+    fn test_pane(cx: &mut gpui::VisualTestContext, pane_id: u64) -> Entity<TerminalView> {
+        cx.update(|window, cx| {
+            cx.new(|cx| {
+                TerminalView::new(
+                    pane_id,
+                    (80, 24),
+                    crate::gpui_shell::terminal::view::TerminalLaunch::Local {
+                        cwd: None,
+                        shell: Some(nebula_terminal::tty::Shell::new(
+                            "pebrel-test-missing-shell-executable".into(),
+                            vec![],
+                        )),
+                        shell_name: None,
+                    },
+                    window,
+                    cx,
+                )
+            })
+        })
+    }
+
+    /// 转发归主机连接所有（用户 2026-12-08 裁定）：同一目的地的另一个任务看
+    /// 得到同一条记录并能从这里停止；发起任务再开弹窗已是空态。登记是
+    /// 进程级的，目的地串取本测试独有值，并行的其他测试不会碰到。
+    #[gpui::test]
+    fn port_forwards_are_shared_and_stoppable_from_every_task_on_the_same_host(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let (_, cx) =
+            cx.add_window_view(|window, cx| Root::new(cx.new(|_| DialogProbe), window, cx));
+        let first = test_pane(cx, 42);
+        let second = test_pane(cx, 43);
+        let destination = "shared@localhost";
+        crate::ssh_session::host_forwards::push(
+            destination,
+            probe_forward("shared-pool-key", 8080, 80),
+        );
+        cx.update(|window, cx| {
+            let _ = show_port_forward_dialog(first.clone(), destination.into(), window, cx);
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.debug_bounds("ssh-port-stop-0").is_some(),
+            "the task that opened the dialog lists the forward"
+        );
+        click(cx, "confirm-dialog-cancel");
+        cx.update(|window, cx| {
+            show_port_forward_dialog(second.clone(), destination.into(), window, cx)
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.debug_bounds("ssh-port-stop-0").is_some(),
+            "another task on the same host sees the same forward"
+        );
+        click(cx, "ssh-port-stop-0");
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("confirm-dialog-ok").is_none(), "stopping closes the dialog");
+        assert!(
+            crate::ssh_session::host_forwards::list(destination).is_empty(),
+            "stopped for the whole host"
+        );
+        cx.update(|window, cx| {
+            let _ = show_port_forward_dialog(first.clone(), destination.into(), window, cx);
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("ssh-port-stop-0").is_none(), "the first task no longer lists it");
+        click(cx, "confirm-dialog-cancel");
+    }
+
+    /// 落地归主机登记：建立成功的转发进 `host_forwards`；失败/不可用只给
+    /// 提示、不登记。
+    #[gpui::test]
+    fn a_landed_port_forward_belongs_to_the_host_and_failures_register_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| gpui_component::init(cx));
+        let (_, cx) =
+            cx.add_window_view(|window, cx| Root::new(cx.new(|_| DialogProbe), window, cx));
+        let language = workspace_ui_language();
+        let landed = "landed@localhost";
+        let (kind, message) = land_port_forward(
+            landed,
+            1080,
+            3001,
+            Some(Ok(probe_forward("landed-pool-key", 1080, 3001))),
+            language,
+        )
+        .expect("a landed forward reports success");
+        assert!(matches!(kind, crate::display::ToastKind::Info));
+        assert!(message.contains("1080") && message.contains("3001"), "{message}");
+        assert_eq!(crate::ssh_session::host_forwards::list(landed), vec![(1080, 3001)]);
+        for unavailable in [None, Some(Err("synthetic refusal".into()))] {
+            let (kind, _) =
+                land_port_forward("refused@localhost", 1080, 3001, unavailable, language)
+                    .expect("failures are reported");
+            assert!(matches!(kind, crate::display::ToastKind::Warning));
+        }
+        assert!(crate::ssh_session::host_forwards::list("refused@localhost").is_empty());
     }
 }
 
@@ -421,13 +560,9 @@ fn show_port_forward_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> [Entity<InputState>; 2] {
-    let forwards = Rc::new(
-        view.read(cx)
-            .port_forwards
-            .iter()
-            .map(|forward| (forward.local_port(), forward.remote_port()))
-            .collect::<Vec<_>>(),
-    );
+    // 转发归主机连接所有：同一目的地的全部 pane 共享这份列表
+    // （`ssh_session::host_forwards`），不读发起 pane 自己的状态。
+    let forwards = Rc::new(crate::ssh_session::host_forwards::list(&destination));
     let remote_input = cx.new(|cx| InputState::new(window, cx).placeholder("3000"));
     let local_input = cx.new(|cx| InputState::new(window, cx).placeholder("3000"));
     let focus_input = remote_input.clone();
@@ -440,7 +575,6 @@ fn show_port_forward_dialog(
         let submit_remote = remote_input.clone();
         let submit_local = local_input.clone();
         let submit_destination = destination.clone();
-        let content_target = target.clone();
         let content_forwards = forwards.clone();
         let content_remote = remote_input.clone();
         let content_local = local_input.clone();
@@ -467,7 +601,7 @@ fn show_port_forward_dialog(
                 for (index, (local_port, remote_port)) in
                     content_forwards.iter().copied().enumerate()
                 {
-                    let stop_target = content_target.clone();
+                    let stop_destination = content_destination.clone();
                     body = body.child(
                         h_flex()
                             .w_full()
@@ -476,23 +610,17 @@ fn show_port_forward_dialog(
                             .child(format!("127.0.0.1:{local_port} → 127.0.0.1:{remote_port}"))
                             .child(
                                 Button::new(("ssh-port-stop", index))
+                                    .debug_selector(move || format!("ssh-port-stop-{index}"))
                                     .icon(IconName::Close)
                                     .ghost()
                                     .xsmall()
                                     .tooltip(language.text(Message::SshPortsStop))
                                     .on_click(move |_, window, cx| {
-                                        if let Some(view) = stop_target.upgrade() {
-                                            view.update(cx, |view, cx| {
-                                                if let Some(position) =
-                                                    view.port_forwards.iter().position(|forward| {
-                                                        forward.local_port() == local_port
-                                                    })
-                                                {
-                                                    view.port_forwards.remove(position);
-                                                    cx.notify();
-                                                }
-                                            });
-                                        }
+                                        // 任何同主机任务都能停：转发归主机连接所有。
+                                        crate::ssh_session::host_forwards::remove(
+                                            &stop_destination,
+                                            local_port,
+                                        );
                                         window.close_dialog(cx);
                                     }),
                             ),
@@ -610,29 +738,7 @@ fn start_port_forward_task(
                 if view.ready_ssh_destination() != Some(destination.as_str()) {
                     return None;
                 }
-                match result {
-                    Some(Ok(forward)) => {
-                        view.port_forwards.push(forward);
-                        Some((
-                            crate::display::ToastKind::Info,
-                            language.format(
-                                Message::SshPortsStarted,
-                                &[
-                                    ("local", &local.to_string()),
-                                    ("host", &destination),
-                                    ("remote", &remote.to_string()),
-                                ],
-                            ),
-                        ))
-                    },
-                    Some(Err(error)) => {
-                        Some((crate::display::ToastKind::Warning, error.to_string()))
-                    },
-                    None => Some((
-                        crate::display::ToastKind::Warning,
-                        language.text(Message::SshPortsUnavailable).to_owned(),
-                    )),
-                }
+                land_port_forward(&destination, local, remote, result, language)
             });
             if let Some((kind, message)) = notice {
                 cx.with_window(owner.entity_id(), |window, cx| {
@@ -645,4 +751,38 @@ fn start_port_forward_task(
         view.port_forward_task = Some(task);
         cx.notify();
     });
+}
+
+/// 转发落地：建立成功即归入主机登记（任何同目的地 pane 的弹窗都能看到并
+/// 停止它），失败只给提示。pane 就绪与否由调用方先判，这里不碰 pane。
+fn land_port_forward(
+    destination: &str,
+    local: u16,
+    remote: u16,
+    result: Option<
+        Result<crate::ssh_session::LocalForward, Box<dyn std::error::Error + Send + Sync>>,
+    >,
+    language: crate::i18n::UiLanguage,
+) -> Option<(crate::display::ToastKind, String)> {
+    match result {
+        Some(Ok(forward)) => {
+            crate::ssh_session::host_forwards::push(destination, forward);
+            Some((
+                crate::display::ToastKind::Info,
+                language.format(
+                    Message::SshPortsStarted,
+                    &[
+                        ("local", &local.to_string()),
+                        ("host", destination),
+                        ("remote", &remote.to_string()),
+                    ],
+                ),
+            ))
+        },
+        Some(Err(error)) => Some((crate::display::ToastKind::Warning, error.to_string())),
+        None => Some((
+            crate::display::ToastKind::Warning,
+            language.text(Message::SshPortsUnavailable).to_owned(),
+        )),
+    }
 }

@@ -29,6 +29,7 @@ pub(crate) mod completion;
 mod config;
 mod exec;
 mod forward;
+pub(crate) mod host_forwards;
 mod integration;
 mod lifecycle;
 mod pane_connection;
@@ -711,13 +712,16 @@ fn initial_remote_cd_command(path: Option<&str>) -> Option<Vec<u8>> {
     Some(format!("cd '{quoted}'\r").into_bytes())
 }
 
+/// 认证连接及其连接池键；端口转发要记下键才能随连接回收（`host_forwards`）。
 async fn authenticated_session<H: SshEventHost>(
     destination: &SshDestination,
     profile: &crate::ssh_profiles::SshProfileAuth,
     progress: Option<&H>,
-) -> Result<SharedSession, SessionError> {
+) -> Result<(String, SharedSession), SessionError> {
     let route = resolve_connection_route(destination, profile, 0, None).await?;
-    Ok(singleflight::authenticated_route_serialized(&route, progress, false, true).await?.session)
+    let acquired =
+        singleflight::authenticated_route_serialized(&route, progress, false, true).await?;
+    Ok((acquired.key, acquired.session))
 }
 
 async fn resolve_connection_route(
@@ -1081,7 +1085,8 @@ async fn open_exec_channel(
     .await
     .map_err(|err| format!("SSH 地址解析任务失败: {err}"))??;
 
-    let session = authenticated_session(&destination, &profile, None::<&NoopSshEventHost>).await?;
+    let (_, session) =
+        authenticated_session(&destination, &profile, None::<&NoopSshEventHost>).await?;
     Ok(lifecycle::network("exec channel", session.channel_open_session()).await?)
 }
 

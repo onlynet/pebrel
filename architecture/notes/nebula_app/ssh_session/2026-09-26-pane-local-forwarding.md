@@ -1,5 +1,8 @@
 # Pane-owned local SSH forwarding
 
+Superseded by [host-scoped local forwarding](2026-12-08-host-scoped-local-forwarding.md)
+for the listener-ownership decision; the remaining decisions still apply.
+
 ## Status
 
 Reviewed for integration on 2026-09-26.

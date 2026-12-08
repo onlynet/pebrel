@@ -440,8 +440,8 @@ pub struct TerminalView {
     /// SSH 直连目的地（`user@host[:port]`）；本地会话为 None。
     pub ssh_destination: Option<String>,
     ssh_host_icon: Option<&'static crate::display::ui::os_icons::OsIcon>,
-    /// 本 pane 拥有的本地端口转发；pane 销毁即停止监听。
-    pub(crate) port_forwards: Vec<crate::ssh_session::LocalForward>,
+    /// 本 pane 发起的、尚未落地的那一次端口转发建立；落地后转发归主机连接
+    /// 所有（`ssh_session::host_forwards`），不再挂在 pane 上。
     pub(crate) port_forward_task: Option<gpui::Task<()>>,
     ssh_label: Option<String>,
     /// 创建本地 PTY 时冻结的受控环境，供独立 `pane.exec` child 复用。
@@ -966,7 +966,6 @@ impl TerminalView {
             panel.feedback.update(cx, |feedback, cx| feedback.clear(cx));
         }
         self.port_forward_task = None;
-        self.port_forwards.clear();
         self.confirmation.invalidate();
         self.pending_runtime_submit = None;
         self.runtime_submit_sent_at = None;

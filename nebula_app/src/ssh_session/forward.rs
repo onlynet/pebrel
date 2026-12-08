@@ -11,6 +11,10 @@ const MAX_CONNECTIONS: usize = 64;
 pub(crate) struct LocalForward {
     local_port: u16,
     remote_port: u16,
+    /// 建立时命中的连接池键：主机级转发随这条连接的最后一个 pane 一起
+    /// 回收（见 `host_forwards`）。直接 `bind_forward` 的监听（测试）留空，
+    /// 不参与回收。
+    pool_key: String,
     task: JoinHandle<()>,
 }
 
@@ -21,6 +25,21 @@ impl LocalForward {
 
     pub(crate) fn remote_port(&self) -> u16 {
         self.remote_port
+    }
+
+    pub(crate) fn pool_key(&self) -> &str {
+        &self.pool_key
+    }
+
+    /// 测试缝：不绑监听，只带一条占位任务（Drop 仍走 abort）。
+    #[cfg(test)]
+    pub(crate) fn probe(
+        pool_key: &str,
+        local_port: u16,
+        remote_port: u16,
+        task: JoinHandle<()>,
+    ) -> Self {
+        Self { local_port, remote_port, pool_key: pool_key.to_owned(), task }
     }
 }
 
@@ -45,8 +64,11 @@ pub(crate) async fn open_local_forward(
     .await
     .map_err(|error| format!("SSH 地址解析任务失败: {error}"))??;
 
-    let session = authenticated_session(&destination, &profile, None::<&NoopSshEventHost>).await?;
-    bind_forward(session, local_port, remote_port).await
+    let (pool_key, session) =
+        authenticated_session(&destination, &profile, None::<&NoopSshEventHost>).await?;
+    let mut forward = bind_forward(session, local_port, remote_port).await?;
+    forward.pool_key = pool_key;
+    Ok(forward)
 }
 
 async fn bind_forward(
@@ -103,7 +125,7 @@ async fn bind_forward(
         }
     });
 
-    Ok(LocalForward { local_port, remote_port, task })
+    Ok(LocalForward { local_port, remote_port, pool_key: String::new(), task })
 }
 
 #[cfg(test)]

@@ -149,7 +149,6 @@ impl TerminalView {
         if matches!(stage, crate::ssh_session::SshStage::Failed(_)) {
             self.path_drop.invalidate();
             self.port_forward_task = None;
-            self.port_forwards.clear();
             self.pending_runtime_submit = None;
             self.runtime_submit_sent_at = None;
             self.command_child_observed = false;

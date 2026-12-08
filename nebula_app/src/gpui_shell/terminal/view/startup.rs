@@ -421,7 +421,6 @@ impl TerminalView {
                 .as_ref()
                 .map(|_| crate::display::ui::os_icons::resolve(None)),
             ssh_destination,
-            port_forwards: Vec::new(),
             port_forward_task: None,
             ssh_label: None,
             exec_context,

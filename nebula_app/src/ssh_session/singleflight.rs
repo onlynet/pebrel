@@ -96,7 +96,8 @@ fn pane_counts() -> &'static StdMutex<HashMap<String, u64>> {
 }
 
 /// 一个 pane 对某 pool_key 连接的使用权。Drop 释放计数——`lifecycle::run`
-/// 的任何提前返回（如首次开 shell 失败的 `return Err`）也不会泄漏。
+/// 的任何提前返回（如首次开 shell 失败的 `return Err`）也不会泄漏。计数
+/// 归零即这条连接再无使用者：其上的主机级端口转发一并回收（`host_forwards`）。
 pub(super) struct PaneLease {
     key: String,
 }
@@ -134,13 +135,24 @@ impl PaneLease {
 
 impl Drop for PaneLease {
     fn drop(&mut self) {
-        let mut counts = pane_counts().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match counts.get_mut(&self.key) {
-            Some(count) if *count > 1 => *count -= 1,
-            Some(_) => {
-                counts.remove(&self.key);
-            },
-            None => {},
+        let last_user = {
+            let mut counts = pane_counts().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match counts.get_mut(&self.key) {
+                Some(count) if *count > 1 => {
+                    *count -= 1;
+                    false
+                },
+                Some(_) => {
+                    counts.remove(&self.key);
+                    true
+                },
+                None => false,
+            }
+        };
+        // 连接的最后一个使用者离开：先放开计数锁再回收转发（回收会 abort
+        // 监听任务，不与计数表互相持锁）。
+        if last_user {
+            super::host_forwards::release_pool_key(&self.key);
         }
     }
 }

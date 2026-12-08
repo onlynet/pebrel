@@ -70,7 +70,12 @@ impl TerminalView {
             || self.recovery.target.is_some()
             || self.marked_text.is_some()
             || !self.suggest.line_buf.is_empty()
-            || !self.port_forwards.is_empty()
+            // 有转发的主机不让任务休眠：转发归主机连接所有，休眠放掉连接
+            // 会连带停掉同主机其他任务正在用的转发。
+            || self
+                .ssh_destination
+                .as_deref()
+                .is_some_and(crate::ssh_session::host_forwards::has_forwards)
         {
             return None;
         }
