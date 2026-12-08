@@ -3,6 +3,11 @@
 //! [`NebulaWorkspace::sidebar_list_rows`]）；「当前任务」分区头不进列表，
 //! 钉在滚动区上方。
 //!
+//! 组顺序（用户 2026-12-08 裁定）：段内先按首见序排好，再叠加用户的置顶与
+//! 拖动——置顶组浮在本段最上（后点置顶的排上面），其余按手动顺序、没拖过
+//! 的保持首见序排在其后。状态只在内存（同折叠表），实现见 [`GroupOrder`]
+//! 与 [`group_drag`]。
+//!
 //! TABS 分组由 pane 的 cwd 派生：同一 git 仓库（或同一 cwd）的 tab 归一组，
 //! 组头带项目名、分支 chip 与折叠箭头。组不是用户数据，**不参与 tab 顺序**；
 //! 「当前任务」内部分两段：本地组在上、SSH 主机在下（用户 10-19 裁定；段间
@@ -36,11 +41,131 @@ pub(super) const WORKSPACE_GROUP_KEY: &str = "workspace";
 /// - `collapsed`：组头折叠表，`toggle_sidebar_group` 翻转；
 /// - `chip_hover`：共享时钟组头 tooltip 的指针位置（组键，2026-11-09
 ///   裁定）——`Some`＝指针正停在该组截断的分支 chip 上，由 chip 的
-///   on_hover 维护；组头行级 tooltip 观察实体按它即时切换内容。
+///   on_hover 维护；组头行级 tooltip 观察实体按它即时切换内容；
+/// - `pin_hover`：同 `chip_hover`，指针停在该组组头的置顶钮上——行级
+///   tooltip 据此切「置顶 / 取消置顶」（显示时序与分支名提示同一套共享
+///   时钟，用户 2026-12-08 裁定）；
+/// - `order`：组的置顶与手动顺序（用户 2026-12-08 裁定）；
+/// - `group_drag`：进行中的整组拖动（见 [`group_drag`]）。
 #[derive(Default)]
 pub(super) struct SidebarGroupState {
     pub(super) collapsed: HashMap<SharedString, bool>,
     pub(super) chip_hover: Option<SharedString>,
+    pub(super) pin_hover: Option<SharedString>,
+    pub(super) order: GroupOrder,
+    pub(super) group_drag: Option<group_drag::GroupDrag>,
+}
+
+impl SidebarGroupState {
+    /// 整组拖动已激活（全窗罩层据此接管指针）。
+    pub(super) fn group_drag_active(&self) -> bool {
+        self.group_drag.as_ref().is_some_and(|drag| drag.active)
+    }
+}
+
+/// 本地段的组顺序容器键；SSH 子组的容器是主机头键（`ssh:{dest}`）。
+/// 组键恒为绝对路径或 `ssh:` 前缀串，不会与它撞车。
+pub(super) const LOCAL_GROUP_SCOPE: &str = "local";
+
+/// 侧栏组的置顶与手动顺序（用户 2026-12-08 裁定；住在内存、不持久化）。
+///
+/// 每个容器（本地段 / 每台 SSH 主机）各记两条序列，成员是组键：
+/// - `pinned`：置顶组，下标 0 在最上——点置顶插到队首，所以**后点置顶的
+///   排上面**；在置顶区内拖动即重排这条序列；
+/// - `manual`：未置顶组的手动顺序——拖动落地时写入；置顶不删它在这里的
+///   位置，**取消置顶就回到原来的位置**。
+///
+/// 两条序列都保留暂时没有任务的组键（组重新出现还在原位、还置顶）。没进过
+/// `manual` 的组按首见序排在序列成员之后。
+#[derive(Default)]
+pub(super) struct GroupOrder {
+    pinned: HashMap<SharedString, Vec<SharedString>>,
+    manual: HashMap<SharedString, Vec<SharedString>>,
+}
+
+impl GroupOrder {
+    pub(super) fn is_pinned(&self, scope: &SharedString, key: &SharedString) -> bool {
+        self.pinned.get(scope).is_some_and(|keys| keys.contains(key))
+    }
+
+    /// 点置顶钮：未置顶 → 插到置顶序列队首，返回 `true`；已置顶 → 摘掉，
+    /// 返回 `false`（回到 `manual` 里的原位置，没拖过则按首见序）。
+    pub(super) fn toggle_pin(&mut self, scope: &SharedString, key: &SharedString) -> bool {
+        let pinned = self.pinned.entry(scope.clone()).or_default();
+        match pinned.iter().position(|pinned| pinned == key) {
+            Some(at) => {
+                pinned.remove(at);
+                false
+            },
+            None => {
+                pinned.insert(0, key.clone());
+                true
+            },
+        }
+    }
+
+    /// 把某容器按首见序（含兜底垫底规则）排好的 `base` 叠加成显示顺序：
+    /// 置顶组按置顶序列在前，其余按手动序列、缺省的保持 `base` 相对顺序。
+    pub(super) fn sort(&self, scope: &SharedString, base: &[SharedString]) -> Vec<SharedString> {
+        let manual = self.manual.get(scope);
+        let mut rest: Vec<&SharedString> =
+            base.iter().filter(|key| !self.is_pinned(scope, key)).collect();
+        rest.sort_by_key(|key| {
+            manual
+                .and_then(|keys| keys.iter().position(|member| member == *key))
+                .unwrap_or(usize::MAX)
+        });
+        let mut ordered: Vec<SharedString> = self
+            .pinned
+            .get(scope)
+            .map(|keys| keys.iter().filter(|key| base.contains(key)).cloned().collect())
+            .unwrap_or_default();
+        ordered.extend(rest.into_iter().cloned());
+        ordered
+    }
+
+    /// 整组拖动落地（落点换算见 [`group_drag`]）：`displayed` 是同容器其他
+    /// 组按显示顺序的键（置顶组在前），`insert_at` 是落点在其中的下标（＝
+    /// 插到第几个组之前，等于长度即排到最后），`into_pinned` 是落点所在区。
+    pub(super) fn drop_group(
+        &mut self,
+        scope: &SharedString,
+        key: &SharedString,
+        displayed: &[SharedString],
+        insert_at: usize,
+        into_pinned: bool,
+    ) {
+        let (pinned_others, unpinned_others): (Vec<&SharedString>, Vec<&SharedString>) =
+            displayed.iter().partition(|other| self.is_pinned(scope, other));
+        if into_pinned {
+            // 置顶区内的下标＝显示下标（落点之前的都是置顶组）。留在 manual
+            // 里的原位置不动，日后取消置顶还回得去。
+            let mut order = pinned_others;
+            order.insert(insert_at.min(order.len()), key);
+            write_sibling_order(self.pinned.entry(scope.clone()).or_default(), &order);
+            return;
+        }
+        if let Some(pinned) = self.pinned.get_mut(scope) {
+            pinned.retain(|pinned| pinned != key);
+        }
+        let at = insert_at.saturating_sub(pinned_others.len());
+        let mut order = unpinned_others;
+        order.insert(at.min(order.len()), key);
+        write_sibling_order(self.manual.entry(scope.clone()).or_default(), &order);
+    }
+}
+
+/// 把现存同层组的新顺序整块写进序列：序列里已有其中成员的话落在第一个
+/// 成员原来的位置，否则追加到末尾；不在 `siblings` 里的成员（暂时没有任务
+/// 的组）保持相对位置不动。
+fn write_sibling_order(seq: &mut Vec<SharedString>, siblings: &[&SharedString]) {
+    let at = seq
+        .iter()
+        .position(|member| siblings.iter().any(|sibling| *sibling == member))
+        .unwrap_or(seq.len());
+    seq.retain(|member| !siblings.iter().any(|sibling| *sibling == member));
+    let at = at.min(seq.len());
+    seq.splice(at..at, siblings.iter().map(|sibling| (*sibling).clone()));
 }
 
 /// 组头行高（逻辑 px）。比条目矮一档：它是分类标签，不是命中目标优先级
@@ -55,6 +180,11 @@ pub(super) const SECTION_HEADER_H: f32 = 26.0;
 /// 组头折叠箭头槽宽（最左列）与分支图标边长（与 tag 字号同档）。
 pub(super) const GROUP_CHEVRON_SLOT_W: f32 = 16.0;
 const GROUP_BRANCH_ICON_SIZE: f32 = 12.0;
+/// 组头置顶钮（计数右侧）：图标边长与分支图标同档，命中区大一圈。
+const GROUP_PIN_ICON: f32 = 12.0;
+const GROUP_PIN_SLOT: f32 = 18.0;
+
+pub(super) mod group_drag;
 
 /// 分组条目（第一行标题 + 最多两行副行摘要）的行高派生输入：密度决定
 /// 第一行带，界面字号决定副行行高（大字号下不被固定带裁掉）。
@@ -384,6 +514,8 @@ pub(super) enum SidebarRow {
         /// 组内 tab 数（组头右侧的小计数）。
         tabs: usize,
         collapsed: bool,
+        /// 已置顶（浮在本段最上，组头置顶钮高亮）。
+        pinned: bool,
     },
     Tab {
         ix: usize,
@@ -431,10 +563,25 @@ pub(super) struct RecentSessionRow {
 /// 排列：本地兜底组垫本地段底、主机内兜底子组（cwd 未知）垫主机底。组内
 /// 保持 `tabs` Vec 顺序——分组是呈现，不改变存储顺序，右键/键盘等按下标
 /// 寻址的路径全部不受影响。
+///
+/// 以上是首见序基线；[`grouped_rows_with_order`] 再在同一容器（本地段 /
+/// 每台 SSH 主机）内叠加用户的置顶与手动顺序（用户 2026-12-08 裁定），容器
+/// 之间不互通——本地组浮不到 SSH 段之前，SSH 子组出不了自己的主机。
+/// 不带用户顺序的入口只给基线断言的测试用。
+#[cfg(test)]
 pub(super) fn grouped_rows(
     infos: &[TabGroupInfo],
     collapsed: &HashMap<SharedString, bool>,
     ssh_section_collapsed: bool,
+) -> Vec<SidebarRow> {
+    grouped_rows_with_order(infos, collapsed, ssh_section_collapsed, &GroupOrder::default())
+}
+
+pub(super) fn grouped_rows_with_order(
+    infos: &[TabGroupInfo],
+    collapsed: &HashMap<SharedString, bool>,
+    ssh_section_collapsed: bool,
+    order: &GroupOrder,
 ) -> Vec<SidebarRow> {
     struct Group {
         info: TabGroupInfo,
@@ -445,6 +592,26 @@ pub(super) fn grouped_rows(
     enum Top {
         Local(Group),
         Host { host: SharedString, destination: SharedString, groups: Vec<Group>, seen: usize },
+    }
+    /// 按 `order` 给出的键序重排同一批组引用（容器内叠加用户的置顶 / 手动
+    /// 顺序）；只动引用，行内容不变。
+    fn ordered<'a>(
+        groups: &[&'a Group],
+        scope: &SharedString,
+        order: &GroupOrder,
+    ) -> Vec<&'a Group> {
+        let keys: Vec<SharedString> = groups.iter().map(|group| group.info.key.clone()).collect();
+        order
+            .sort(scope, &keys)
+            .into_iter()
+            .map(|key| {
+                groups
+                    .iter()
+                    .copied()
+                    .find(|group| group.info.key == key)
+                    .expect("sort permutes the same keys")
+            })
+            .collect()
     }
     let mut groups: Vec<Group> = Vec::new();
     let mut index: HashMap<&str, usize> = HashMap::new();
@@ -515,16 +682,22 @@ pub(super) fn grouped_rows(
         let rank = |group: &Group| (group.info.key == WORKSPACE_GROUP_KEY) as u8;
         rank(a).cmp(&rank(b)).then(a.seen.cmp(&b.seen))
     });
-    let mut hosts: Vec<(&SharedString, &SharedString, &[Group], usize)> = hosts
+    let mut hosts: Vec<(&SharedString, &SharedString, Vec<&Group>, usize)> = hosts
         .iter()
         .map(|top| match top {
             Top::Host { host, destination, groups, seen } => {
-                (host, destination, groups.as_slice(), *seen)
+                (host, destination, groups.iter().collect(), *seen)
             },
             Top::Local(_) => unreachable!("partitioned to the local section"),
         })
         .collect();
     hosts.sort_by_key(|&(_, _, _, seen)| seen);
+    // 叠加用户的置顶 / 手动顺序：只重排同一容器内的组引用，行内容不变。
+    let local_scope = SharedString::from(LOCAL_GROUP_SCOPE);
+    let locals = ordered(&locals, &local_scope, order);
+    for (host, _, groups, _) in &mut hosts {
+        *groups = ordered(groups, host, order);
+    }
     let mut rows = Vec::new();
     for group in &locals {
         let collapsed = collapsed.get(&group.info.key).copied().unwrap_or(false);
@@ -534,6 +707,7 @@ pub(super) fn grouped_rows(
             branch: group.info.branch.clone(),
             tabs: group.tabs.len(),
             collapsed,
+            pinned: order.is_pinned(&local_scope, &group.info.key),
         });
         if !collapsed {
             rows.extend(group.tabs.iter().map(|&ix| SidebarRow::Tab { ix }));
@@ -572,6 +746,7 @@ pub(super) fn grouped_rows(
                 branch: group.info.branch.clone(),
                 tabs: group.tabs.len(),
                 collapsed,
+                pinned: order.is_pinned(host, &group.info.key),
             });
             if !collapsed {
                 rows.extend(group.tabs.iter().map(|&ix| SidebarRow::Tab { ix }));
@@ -840,7 +1015,12 @@ impl NebulaWorkspace {
     pub(super) fn sidebar_rows(&self, cx: &App) -> Vec<SidebarRow> {
         let infos: Vec<TabGroupInfo> =
             (0..self.tabs.len()).map(|ix| self.tab_group_info(ix, cx)).collect();
-        grouped_rows(&infos, &self.sidebar_groups.collapsed, self.ssh_section_collapsed)
+        grouped_rows_with_order(
+            &infos,
+            &self.sidebar_groups.collapsed,
+            self.ssh_section_collapsed,
+            &self.sidebar_groups.order,
+        )
     }
 
     /// 统一侧栏列表的行模型：当前任务的组头与条目、「最近任务」分区的分区头
@@ -875,6 +1055,10 @@ impl NebulaWorkspace {
     /// 时钟（用户 2026-11-09 裁定）：行驻留 500ms 解锁后内容跟随指针位置，
     /// 截断 chip 上给完整分支名，行上其余位置给行级「折叠分组」默认——
     /// 两种组（本地/SSH 子组）共用本渲染。
+    ///
+    /// 组头同时是整组拖动的把手（用户 2026-12-08 裁定，见 [`group_drag`]）：
+    /// 按下登记待命拖动，未过移动阈值就是普通点击（折叠）；计数右侧的置顶钮
+    /// 按下即止冒泡，既不折叠也不起拖动。
     pub(super) fn render_group_header(
         &self,
         row_w: f32,
@@ -884,6 +1068,7 @@ impl NebulaWorkspace {
         branch: &Option<SharedString>,
         tabs: usize,
         collapsed: bool,
+        pinned: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
@@ -909,12 +1094,25 @@ impl NebulaWorkspace {
             name.clone()
         };
         let toggle_key = key.clone();
+        let drag_key = key.clone();
+        let pin_key = key.clone();
         let count: SharedString = tabs.to_string().into();
         // 项目名固定「[名称]」形态 + 浅绿前景（参考图组头）。
         let name_text: SharedString = format!("[{display_name}]").into();
         let name_selector: SharedString = format!("sidebar-group-name-{key}").into();
         let chevron_selector: SharedString = format!("sidebar-group-chevron-{key}").into();
         let branch_selector: SharedString = format!("sidebar-group-branch-{key}").into();
+        let count_selector: SharedString = format!("sidebar-group-count-{key}").into();
+        let pin_selector: SharedString = format!("sidebar-group-pin-{key}").into();
+        let pin_hover_key = key.clone();
+        // 置顶钮提示与行级默认同一套共享时钟：只换内容，不另起计时。
+        let pin_label: SharedString = language
+            .text(if pinned {
+                crate::i18n::Message::HostsUnpin
+            } else {
+                crate::i18n::Message::HostsPin
+            })
+            .into();
         h_flex()
             .id(("sidebar-group", row_ix))
             .debug_selector(move || format!("sidebar-group-{key}"))
@@ -941,26 +1139,30 @@ impl NebulaWorkspace {
                 let group_key = key.clone();
                 let branch_text = branch.clone();
                 let label: SharedString = tooltip.into();
+                let pin_label = pin_label.clone();
                 move |_, cx| {
                     let observed = workspace.clone();
                     let workspace = workspace.clone();
                     let group_key = group_key.clone();
                     let branch_text = branch_text.clone();
                     let label = label.clone();
+                    let pin_label = pin_label.clone();
                     tab_presentation::reactive_tooltip_with_selector(
                         &observed,
                         move |cx| {
-                            let on_chip = workspace
-                                .read(cx)
-                                .sidebar_groups
-                                .chip_hover
-                                .as_deref()
-                                == Some(group_key.as_ref());
-                            match (on_chip, branch_text.as_ref()) {
-                                (true, Some(branch)) => {
+                            let groups = &workspace.read(cx).sidebar_groups;
+                            let on_key = |flag: &Option<SharedString>| {
+                                flag.as_deref() == Some(group_key.as_ref())
+                            };
+                            match (
+                                on_key(&groups.pin_hover),
+                                branch_text.as_ref().filter(|_| on_key(&groups.chip_hover)),
+                            ) {
+                                (true, _) => (pin_label.clone(), "sidebar-group-pin-tip"),
+                                (false, Some(branch)) => {
                                     (branch.clone(), "sidebar-group-branch-tip")
-                                }
-                                _ => (label.clone(), "sidebar-group-tip"),
+                                },
+                                (false, None) => (label.clone(), "sidebar-group-tip"),
                             }
                         },
                         cx,
@@ -971,10 +1173,13 @@ impl NebulaWorkspace {
                 this.toggle_sidebar_group(toggle_key.clone(), cx);
             }))
             // 同条目行：click 合成链路依赖视图节点的 mouse_down listener
-            // 参与 bubble 派发，去掉它组头的 on_click 不会触发。
+            // 参与 bubble 派发，去掉它组头的 on_click 不会触发；组头另外从
+            // 这里登记待命的整组拖动（见 `group_drag`）。
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, _, _| {}),
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.begin_group_drag(drag_key.clone(), event.position, cx);
+                }),
             )
             // 折叠箭头固定最左槽（参考图组头第一列），不再钉在行尾。
             .child(
@@ -1080,13 +1285,68 @@ impl NebulaWorkspace {
             .when(tabs > 1, |row| {
                 row.child(
                     div()
+                        .debug_selector(move || count_selector.to_string())
                         .flex_shrink_0()
                         .text_size(px(label_px * SIDEBAR_TAG_SCALE))
                         .text_color(faint)
                         .child(count),
                 )
             })
+            // 置顶钮（用户 2026-12-08 裁定）：计数右侧常驻，未置顶淡色、置顶
+            // 高亮。提示与分支 chip 同一套共享时钟——只挂 on_hover 写
+            // `pin_hover`，行级 tooltip 按它切「置顶 / 取消置顶」。按下即止
+            // 冒泡：点击不冒泡到行（否则顺手折叠），也不在钮上起整组拖动。
+            .child(
+                h_flex()
+                    .id(("sidebar-group-pin", row_ix))
+                    .debug_selector(move || pin_selector.to_string())
+                    .flex_shrink_0()
+                    .ml(px(4.0))
+                    .size(px(GROUP_PIN_SLOT))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::display::UI_CORNER_RADIUS_LOGICAL))
+                    .cursor_pointer()
+                    .text_color(if pinned { theme.link } else { faint })
+                    .hover(|style| style.bg(hover_bg).text_color(theme.foreground))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        // 清零只认自己的键（同分支 chip：同一次 mouse-move 里
+                        // 多个 on_hover 的翻转次序不定）。
+                        let current = this.sidebar_groups.pin_hover.clone();
+                        let next = match (*hovered, current.as_deref()) {
+                            (true, _) => Some(pin_hover_key.clone()),
+                            (false, Some(k)) if k == pin_hover_key.as_ref() => None,
+                            (false, _) => current,
+                        };
+                        if this.sidebar_groups.pin_hover != next {
+                            this.sidebar_groups.pin_hover = next;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_group_pin(pin_key.clone(), cx);
+                    }))
+                    .child(
+                        Icon::new(Icon::empty())
+                            .path(crate::gpui_shell::assets::nav::PIN)
+                            .size(px(GROUP_PIN_ICON)),
+                    ),
+            )
             .into_any_element()
+    }
+
+    /// 点组头的置顶钮（用户 2026-12-08 裁定）：未置顶 → 整组浮到本段最上
+    ///（多个置顶组时后点的排上面）；已置顶 → 回到原来的位置。只动显示
+    /// 顺序，不动 tab 存储：行数不变，无需钳制滚动。
+    pub(super) fn toggle_group_pin(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let scope = group_drag::group_scope(self, &key, cx);
+        self.sidebar_groups.order.toggle_pin(&scope, &key);
+        cx.notify();
     }
 
     /// 折叠/展开一个项目分组。组行数随之变化，就地精确钳制滚动窗口。
@@ -1160,7 +1420,8 @@ mod tests {
                     name: "D:/repo".into(),
                     branch: None,
                     tabs: 2,
-                    collapsed: false
+                    collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 0 },
                 SidebarRow::Tab { ix: 2 },
@@ -1169,7 +1430,8 @@ mod tests {
                     name: "D:/other".into(),
                     branch: None,
                     tabs: 1,
-                    collapsed: false
+                    collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 1 },
             ]
@@ -1197,7 +1459,8 @@ mod tests {
                     name: "D:/local".into(),
                     branch: None,
                     tabs: 1,
-                    collapsed: false
+                    collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 3 },
                 SidebarRow::SshSectionHeader { count: 3, collapsed: false },
@@ -1213,6 +1476,7 @@ mod tests {
                     branch: None,
                     tabs: 2,
                     collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 0 },
                 SidebarRow::Tab { ix: 1 },
@@ -1222,6 +1486,7 @@ mod tests {
                     branch: None,
                     tabs: 1,
                     collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 2 },
             ]
@@ -1269,6 +1534,7 @@ mod tests {
                     branch: None,
                     tabs: 1,
                     collapsed: true,
+                    pinned: false,
                 },
                 SidebarRow::GroupHeader {
                     key: "ssh:build@10.0.0.7|/home/other".into(),
@@ -1276,6 +1542,7 @@ mod tests {
                     branch: None,
                     tabs: 1,
                     collapsed: false,
+                    pinned: false,
                 },
                 SidebarRow::Tab { ix: 1 },
             ]
@@ -1399,6 +1666,7 @@ mod tests {
                 branch: None,
                 tabs: 2,
                 collapsed: true,
+                pinned: false,
             }]
         );
     }
@@ -1499,6 +1767,7 @@ mod tests {
                 branch: None,
                 tabs: 2,
                 collapsed: false,
+                pinned: false,
             },
             SidebarRow::Tab { ix: 0 },
             SidebarRow::Tab { ix: 1 },
@@ -1576,6 +1845,7 @@ mod tests {
             branch: None,
             tabs: 2,
             collapsed: true,
+            pinned: false,
         };
         let collapsed_heights: Vec<f32> =
             collapsed_rows.iter().map(|row| row_height(row, &metrics)).collect();
@@ -1605,6 +1875,7 @@ mod tests {
                 branch: None,
                 tabs: 2,
                 collapsed: false,
+                pinned: false,
             },
             SidebarRow::Tab { ix: 0 },
             SidebarRow::Tab { ix: 1 },
@@ -1642,4 +1913,8 @@ mod tests {
             tree_guides(&collapsed, &collapsed_offsets, 0.0, f32::INFINITY, &metrics).is_empty()
         );
     }
+
+    // 置顶 / 手动顺序（用户 2026-12-08 裁定）：本文件已近 2000 行防灾上限，
+    // 用例放子模块文件。
+    mod order_tests;
 }

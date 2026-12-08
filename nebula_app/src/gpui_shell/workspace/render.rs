@@ -154,6 +154,8 @@ impl Render for NebulaWorkspace {
                 this.update_details_panel_resize(event, window, cx);
                 this.update_left_sidebar_resize(event, window, cx);
                 this.continue_pending_tab_drag(event, window, cx);
+                // 侧栏整组拖动的待命续接（fork 增量，同上）。
+                this.continue_pending_group_drag(event.position, cx);
             }))
             // 旧壳在窗口级 mouse-up 无条件结束 tab drag。这里必须走 capture：
             // TerminalView 可能在 bubble phase 消费释放，导致 dock 永远不提交。
@@ -162,6 +164,12 @@ impl Render for NebulaWorkspace {
                     return;
                 }
                 if this.finish_details_panel_resize(cx) || this.finish_left_sidebar_resize(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                // 整组拖动（fork 增量）：待命的只清状态、不拦点击；激活的已
+                // 结算则同样吞掉释放。
+                if this.release_group_drag(cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -429,7 +437,10 @@ impl Render for NebulaWorkspace {
                         .bg(cx.theme().primary.opacity(0.08)),
                 )
             })
-            .when(self.tab_drag.as_ref().is_some_and(|d| d.active), |root| {
+            .when(
+                self.tab_drag.as_ref().is_some_and(|d| d.active)
+                    || self.sidebar_groups.group_drag_active(),
+                |root| {
                 // 拖拽激活期间的全窗透明罩层：独占指针（occlude 挡掉下层
                 // 命中），移动喂状态机、松开提交落位——等效指针捕获，指针
                 // 划出侧栏甚至划到终端上都不会丢拖拽。
@@ -440,6 +451,12 @@ impl Render for NebulaWorkspace {
                         .occlude()
                         .on_mouse_move(cx.listener(|this, event, window, cx| {
                             this.update_tab_drag(event, window, cx);
+                            // 侧栏整组拖动（fork 增量）共用这层罩层喂指针位置。
+                            this.update_group_drag(
+                                event.position,
+                                event.pressed_button == Some(MouseButton::Left),
+                                cx,
+                            );
                         }))
                         .on_mouse_up(
                             MouseButton::Left,
@@ -457,6 +474,7 @@ impl Render for NebulaWorkspace {
                                     window,
                                     cx,
                                 );
+                                this.release_group_drag(cx);
                             }),
                         ),
                 )

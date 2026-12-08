@@ -43,6 +43,9 @@ pub(super) fn tab_row_gap(density: DensityName) -> f32 {
 /// 旧壳 `tab_right_pad`：给覆盖式滚动条留的恒定沟槽，出现与否都不改行宽。
 pub(super) const TAB_SCROLL_GUTTER: f32 = 9.0;
 
+/// 整组拖动的落点指示线线宽（逻辑 px）。
+const GROUP_DROP_LINE_H: f32 = 2.0;
+
 // ---- 经典侧栏（`ai_agent_sidebar` 关）的均匀行高窗口数学：main 原样 ----
 // 分组路径的等价物在 [`super::task_groups`]（变节距前缀和版）。
 
@@ -400,12 +403,14 @@ impl NebulaWorkspace {
     /// 目录树引导线。`items` 已是可见窗口；`guides` 是同一坐标系（相对
     /// 可见窗口首行）的树线矩形，垫在行底之下先画。thumb 维持「悬停/拖拽
     /// 才显示」；不溢出时 `tabs_overlay_bar` 直接给 `None`，一屏可展示就
-    /// 永远没有滚动条。
+    /// 永远没有滚动条。`drop_line` 是整组拖动的落点指示线（同坐标系的 y
+    /// 与行宽），没有拖动就不画。
     pub(super) fn wrap_rows_scroll_list(
         &self,
         items: impl IntoIterator<Item = gpui::AnyElement>,
         guides: Vec<task_groups::TreeGuide>,
         bar: Option<OverlayScrollbar>,
+        drop_line: Option<(f32, f32)>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let dragging = self.tabs_scroll_grab.is_some();
@@ -476,6 +481,21 @@ impl NebulaWorkspace {
                             })
                     })),
             )
+            // 整组拖动的落点指示线（用户 2026-12-08 裁定）：亮色圆角横线画在
+            // 行之上，坐标相对可见窗口首行，由本容器 overflow_hidden 裁剪。
+            .when_some(drop_line, |list, (y, width)| {
+                list.child(
+                    div()
+                        .debug_selector(|| "sidebar-group-drop-line".to_owned())
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(y - GROUP_DROP_LINE_H * 0.5))
+                        .w(px(width))
+                        .h(px(GROUP_DROP_LINE_H))
+                        .rounded(px(GROUP_DROP_LINE_H * 0.5))
+                        .bg(cx.theme().primary),
+                )
+            })
             .when_some(bar.filter(|_| show_thumb), |list, bar| {
                 list.child(tabs_scroll_thumb(&bar, thumb_color))
             })

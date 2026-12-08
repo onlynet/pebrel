@@ -31,6 +31,7 @@
 - WSL pane 的发行版快照与分屏/新标签继承见 [`shell_detect`](../architecture/notes/nebula_app/shell_detect/)；WSL zsh 启动注入见 [`platform`](../architecture/notes/nebula_app/platform/2026-09-28-wsl-zsh-startup-integration.md)。
 - WSL 来宾自有路径（`/home/…`）的侧栏分支 chip 来宾探测与 diff 浮层来宾取数站点见 [`workspace`](../architecture/notes/nebula_app/gpui_shell/workspace/2026-11-28-wsl-guest-group-probe-and-diff-site.md)。
 - 从 WSL 来宾自有路径的 pane「新建任务」继承来宾身份与目录（区别于 `/mnt/<盘>` 走默认 shell）的判据见 [`workspace`](../architecture/notes/nebula_app/gpui_shell/workspace/2026-11-28-new-tab-follows-guest-native-wsl-pane.md)。
+- 侧栏组的置顶与手动顺序（叠加在首见序之上、仅本次运行有效）及整组拖动的落点规则见 [`workspace`](../architecture/notes/nebula_app/gpui_shell/workspace/2026-12-08-group-pin-and-manual-order.md)。
 - OMP 本机恢复时的标题记录、会话文件校验与旧 ID 回退见 [原生文件恢复](../architecture/notes/nebula_app/platform/pi_session/)。消息重绘对前台身份的影响见 [OMP 提示区](../architecture/notes/nebula_app/gpui_shell/terminal/view/2026-11-19-omp-prompt-zones.md)。
 - Windows Codex 身份探测复用进程级辅助进程；光标提示、私有管道、请求期限和退出回收见 [`探测进程生命周期`](../architecture/notes/nebula_app/platform/ai_session_identity/windows/2026-10-23-reusable-probe-process.md)。
 - SSH Files 的 pane cwd 跟随、手动浏览快照与取消归属见 [`remote_files`](../architecture/notes/nebula_app/gpui_shell/workspace/remote_files/)。

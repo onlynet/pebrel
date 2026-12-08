@@ -63,7 +63,8 @@
     `terminal/element.rs`）；`vcs_panel/list_model.rs` / `rows.rs` 已于 2026-12-08
     行级核对排除（相对 v2.6.6 的 fork 增删行集合与 main 线逐行一致，v261 增量
     与 diff 浮层提交组的新增行在 HEAD 全部存在）。
-- 2026-12-08 两处调整（用户裁定；`feat/sidebar_tree_v266r`，未提交）：
+- 2026-12-08 两处调整（用户裁定；`feat/sidebar_tree_v266r`，已提交 f078ac94 /
+  c4b50751，未推送）：
   - 侧栏：「当前任务」分区头钉在滚动列表上方、不随列表滚动（滚动后右侧
     +/⋯ 留在原位可点），与「最近任务」折叠时的钉底分区头同一做法；行模型
     删去 `SidebarRow::TabsSectionHeader`，滚动窗口 / thumb / 树线几何随之少
@@ -80,8 +81,34 @@
     环境项 + 1 条按下标取行的旧断言（已改，重链接后过）；`cargo check
     --tests --locked` 0 error；fmt 0 差异；platform cfg 456/459；
     `check_architecture.py --base v2.6.6` 0 ERROR。
-  - 待办：两处调整均未做实机验收（钉顶分区头上 +/⋯ 的悬停与命中、真实 SSH
-    主机上多任务共享 / 停止转发、关闭创建转发的任务后转发保留）。
+  - 待办：无。两处调整已随 12-08 的 release 二进制由用户实机验收通过。
+- 2026-12-08 侧栏组置顶与整组拖动（用户裁定；同分支，未提交）：
+  - 「项目/分支」组头可整组拖动换位：只有组头是把手，落点只在组的前后（指到
+    组内任务上也只落组边界），拖动时画一条亮横线；本地组与同一 SSH 主机下的
+    子组各在自己的容器内换位。
+  - 组头计数右侧常驻置顶钮：点击整组浮到本段最上、再点回原位，多个置顶组
+    后点的在上；提示与分支名共用行级 500ms 驻留时钟。跨区拖动按用户裁定：
+    置顶区内拖保持置顶、拖出置顶区取消置顶、从未置顶区拖进置顶区变置顶。
+  - 状态只在内存、不持久化（用户裁定，同折叠状态）。实现：`task_groups.rs`
+    的 `GroupOrder` + 新模块 `task_groups/group_drag.rs`；上游 `render.rs`
+    5 处行级插入（复用标签拖拽的全窗罩层与根节点续接 / 捕获释放）。决策
+    记录：
+    `architecture/notes/nebula_app/gpui_shell/workspace/2026-12-08-group-pin-and-manual-order.md`。
+  - 验证（本机）：feature 版测试二进制定向 134 条全过（新增单测 6 条 + 真实
+    控件 3 条：置顶钮位置与换序、置顶提示共享时钟、拖动落点与松手提交）；全量
+    并行（干净 HOME）3239 条 = 3194 过 / 3 败 / 42 ignored，3 败即 12-07 的本机
+    环境项；`cargo check --tests --locked` 0 error；fmt 0 差异；platform cfg
+    456/459；`check_architecture.py --base v2.6.6` 0 ERROR。
+  - 待办：本项代码未提交；列表溢出时拖动不会自动滚动，要先把目标组滚进来；
+    `task_groups.rs` 已 1920 行，再加工要先按职责拆。
+- 2026-12-08 产物（12:14，c4b50751 + 未提交的组置顶 / 拖动改动）：用户在
+  release 二进制上实机验收通过上述三项后打包。`dist/Pebrel-v2.6.6-macos-x64.dmg`
+  （46 MB，SHA256
+  `f64ba544c3d9c61ebb2fc29b351ea66b735f8598fb75104dbd6ca249b05ecc44`）与散装
+  `dist/Pebrel.app`；挂载验收通过（最低系统 12.0、版本 2.6.6 build 1、
+  bundle id、x86_64、codesign、`--version` 输出 `Pebrel 2.6.6 (c4b50751)`），
+  干净 detach。12-07 的包改名保留为 `dist/Pebrel-v2.6.6-macos-x64-2a2224e8.dmg`
+  / `dist/Pebrel-v2.6.6-2a2224e8.app`。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 

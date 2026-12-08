@@ -1170,3 +1170,271 @@ fn agent_sidebar_reveal_keeps_user_scroll_and_reveals_out_of_window(cx: &mut Tes
         );
     });
 }
+
+/// 三个本地项目组、每组两个任务的 AI Agent 侧栏（真实控件，供置顶 / 整组
+/// 拖动测试，用户 2026-12-08 裁定）。项目身份直接进缓存——渲染路径只读
+/// 内存，git 探测不参与。
+fn sidebar_with_three_project_groups(
+    cx: &mut TestAppContext,
+) -> (tempfile::TempDir, Entity<NebulaWorkspace>, VisualTestContext) {
+    use crate::gpui_shell::terminal::view::TerminalLaunch;
+    use nebula_settings::TabsPositionName;
+    use nebula_split::SplitTree;
+
+    let directory = tempfile::tempdir().unwrap();
+    // 绝对路径指向不存在的程序：绕过 PATH 查找，永不启动真实 shell。
+    let missing_shell = directory.path().join("pebrel-test-missing-shell");
+    let hub = crate::runtime_api::RuntimeHub::new();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::gpui_shell::init(cx, Default::default());
+        windowing::initialize(cx, hub.clone());
+    });
+    let mut workspace_out = None;
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| {
+            let mut workspace = NebulaWorkspace::new(
+                window,
+                None,
+                None,
+                1,
+                hub,
+                windowing::WorkspaceStartup::Empty,
+                windowing::WindowRole::Regular,
+                cx,
+            );
+            for name in ["alpha", "beta", "gamma"] {
+                let repo = directory.path().join(name);
+                std::fs::create_dir_all(&repo).unwrap();
+                let repo_str = repo.to_string_lossy().into_owned();
+                for _ in 0..2 {
+                    let pane = workspace.new_pane(
+                        (80, 24),
+                        TerminalLaunch::Local {
+                            cwd: Some(repo.clone()),
+                            shell: Some(nebula_terminal::tty::Shell::new(
+                                missing_shell.to_string_lossy().into_owned(),
+                                vec![],
+                            )),
+                            shell_name: None,
+                        },
+                        None,
+                        window,
+                        cx,
+                    );
+                    pane.view.update(cx, |view, _| view.cwd = repo_str.clone());
+                    let pane_id = pane.id;
+                    workspace.insert_tab_at(
+                        workspace.tabs.len(),
+                        WorkspaceTab::Terminal {
+                            panes: vec![pane],
+                            tree: SplitTree::leaf(pane_id),
+                            focused: pane_id,
+                            zoomed: false,
+                            broadcast: false,
+                        },
+                        TabMeta::default(),
+                    );
+                }
+                workspace.project_group_cache.insert(
+                    repo_str.clone(),
+                    task_groups::LocalProject { root: repo_str.clone().into(), branch: None },
+                );
+            }
+            workspace
+        });
+        workspace_out = Some(workspace.clone());
+        Root::new(workspace, window, cx)
+    });
+    let workspace = workspace_out.unwrap();
+    let mut cx = window.clone();
+    cx.simulate_resize(gpui::size(px(1280.0), px(900.0)));
+    enable_agent_sidebar(&mut cx);
+    workspace.update(&mut cx, |workspace, cx| {
+        workspace.tabs_position = TabsPositionName::Sidebar;
+        workspace.sync_settings_layout(false);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (directory, workspace, cx)
+}
+
+/// 项目组的键（仓库路径）。GPUI 测试 selector 只收 `&'static str`，泄漏成
+/// 'static（同分支 chip 用例的先例）。
+fn project_group_key(directory: &tempfile::TempDir, name: &str) -> &'static str {
+    Box::leak(directory.path().join(name).to_string_lossy().into_owned().into_boxed_str())
+}
+
+fn group_selector(prefix: &str, key: &str) -> &'static str {
+    Box::leak(format!("{prefix}{key}").into_boxed_str())
+}
+
+/// 侧栏项目组的显示顺序（只取组头）。
+fn group_order(workspace: &Entity<NebulaWorkspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .sidebar_list_rows(cx)
+            .into_iter()
+            .filter_map(|row| match row {
+                task_groups::SidebarRow::GroupHeader { key, .. } => Some(key.to_string()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn group_pin_button_sits_right_of_the_count_and_floats_the_group_to_the_top(
+    cx: &mut TestAppContext,
+) {
+    let (directory, workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    let (alpha, beta, gamma) = (
+        project_group_key(&directory, "alpha"),
+        project_group_key(&directory, "beta"),
+        project_group_key(&directory, "gamma"),
+    );
+    assert_eq!(group_order(&workspace, &mut cx), vec![alpha, beta, gamma]);
+
+    // 置顶钮在计数右侧、同一行。
+    let count = tab_bounds(group_selector("sidebar-group-count-", beta), &mut cx);
+    let pin = tab_bounds(group_selector("sidebar-group-pin-", beta), &mut cx);
+    assert!(pin.origin.x >= count.right(), "the pin sits right of the count");
+    assert!(
+        pin.origin.y < count.bottom() && pin.bottom() > count.origin.y,
+        "the pin shares the header row with the count"
+    );
+
+    // 点置顶：整组浮到最上（任务跟着组走）；再点：回原位。
+    click_tab(group_selector("sidebar-group-pin-", beta), &mut cx);
+    assert_eq!(group_order(&workspace, &mut cx), vec![beta, alpha, gamma]);
+    assert!(
+        tab_bounds("sidebar-tab-2", &mut cx).origin.y
+            < tab_bounds("sidebar-tab-0", &mut cx).origin.y,
+        "beta's tasks move up with their group"
+    );
+    click_tab(group_selector("sidebar-group-pin-", beta), &mut cx);
+    assert_eq!(group_order(&workspace, &mut cx), vec![alpha, beta, gamma]);
+
+    // 两个组置顶：后点的排上面。
+    click_tab(group_selector("sidebar-group-pin-", alpha), &mut cx);
+    click_tab(group_selector("sidebar-group-pin-", gamma), &mut cx);
+    assert_eq!(group_order(&workspace, &mut cx), vec![gamma, alpha, beta]);
+}
+
+#[gpui::test]
+fn group_pin_button_shows_its_tooltip_on_the_shared_header_clock(cx: &mut TestAppContext) {
+    let (directory, _workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    let beta = project_group_key(&directory, "beta");
+    let pin = tab_bounds(group_selector("sidebar-group-pin-", beta), &mut cx).center();
+    let name = tab_bounds(group_selector("sidebar-group-name-", beta), &mut cx).center();
+    let hover_for = |cx: &mut VisualTestContext,
+                     point: gpui::Point<gpui::Pixels>,
+                     advance: std::time::Duration| {
+        cx.simulate_mouse_move(point, None, Modifiers::default());
+        cx.executor().advance_clock(advance);
+        cx.run_until_parked();
+        redraw(cx);
+    };
+
+    // 与分支名提示同一套共享时钟（用户 2026-12-08 裁定）：驻留 500ms 到期前
+    // 不显示，到期后置顶钮上给「置顶」，行级默认让位。
+    hover_for(&mut cx, pin, std::time::Duration::from_millis(100));
+    assert!(
+        cx.debug_bounds("sidebar-group-pin-tip").is_none(),
+        "the pin tooltip waits for the shared 500ms dwell"
+    );
+    hover_for(&mut cx, pin, std::time::Duration::from_millis(600));
+    assert!(
+        cx.debug_bounds("sidebar-group-pin-tip").is_some(),
+        "hovering the pin shows the pin tooltip"
+    );
+    assert!(
+        cx.debug_bounds("sidebar-group-tip").is_none(),
+        "the row-level collapse tooltip yields to the pin"
+    );
+
+    // 驻留已满足：移到项目名上立即恢复行级默认，回到钮上立即再切。
+    hover_for(&mut cx, name, std::time::Duration::ZERO);
+    assert!(
+        cx.debug_bounds("sidebar-group-tip").is_some()
+            && cx.debug_bounds("sidebar-group-pin-tip").is_none(),
+        "leaving the pin restores the collapse tooltip instantly"
+    );
+    hover_for(&mut cx, pin, std::time::Duration::ZERO);
+    assert!(
+        cx.debug_bounds("sidebar-group-pin-tip").is_some()
+            && cx.debug_bounds("sidebar-group-tip").is_none(),
+        "re-entering the pin switches back instantly"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_group_header_only_lands_on_group_boundaries(cx: &mut TestAppContext) {
+    let (directory, workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    let (alpha, beta, gamma) = (
+        project_group_key(&directory, "alpha"),
+        project_group_key(&directory, "beta"),
+        project_group_key(&directory, "gamma"),
+    );
+    assert_eq!(group_order(&workspace, &mut cx), vec![alpha, beta, gamma]);
+
+    // 按在 beta 组头上、下移 10px（过 4px 阈值）：拖动激活，全窗罩层接管指针。
+    let press = tab_bounds(group_selector("sidebar-group-", beta), &mut cx).center();
+    cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::default());
+    let nudged = gpui::point(press.x, press.y + px(10.0));
+    cx.simulate_mouse_move(nudged, Some(MouseButton::Left), Modifiers::default());
+    cx.run_until_parked();
+    redraw(&mut cx);
+    assert!(
+        workspace.read_with(&cx, |workspace, _| workspace.sidebar_groups.group_drag_active()),
+        "moving past the threshold activates the group drag"
+    );
+
+    // 指到 gamma 组内第一条任务的正中：指示线仍只在组边界——gamma 之前，
+    // 不在 gamma 的组头与任务之间。
+    let first_gamma_task = tab_bounds("sidebar-tab-4", &mut cx).center();
+    cx.simulate_mouse_move(first_gamma_task, Some(MouseButton::Left), Modifiers::default());
+    redraw(&mut cx);
+    let line = tab_bounds("sidebar-group-drop-line", &mut cx);
+    let beta_last_task = tab_bounds("sidebar-tab-3", &mut cx);
+    let gamma_header = tab_bounds(group_selector("sidebar-group-", gamma), &mut cx);
+    assert!(
+        line.origin.y >= beta_last_task.bottom()
+            && line.bottom() <= gamma_header.origin.y + px(0.5),
+        "the line sits on the boundary before the gamma group, never inside it"
+    );
+    assert_eq!(f32::from(line.size.height), 2.0, "a thin bright rule");
+
+    // 越过 gamma 的中点（第二条任务上）：线落到整组之后；松手才提交顺序。
+    let second_gamma_task = tab_bounds("sidebar-tab-5", &mut cx).center();
+    cx.simulate_mouse_move(second_gamma_task, Some(MouseButton::Left), Modifiers::default());
+    redraw(&mut cx);
+    assert_eq!(
+        group_order(&workspace, &mut cx),
+        vec![alpha, beta, gamma],
+        "nothing moves before release"
+    );
+    let line = tab_bounds("sidebar-group-drop-line", &mut cx);
+    assert!(
+        line.origin.y > tab_bounds("sidebar-tab-5", &mut cx).bottom(),
+        "the line moved below the whole gamma group"
+    );
+    cx.simulate_mouse_up(second_gamma_task, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    redraw(&mut cx);
+    assert_eq!(group_order(&workspace, &mut cx), vec![alpha, gamma, beta]);
+    assert!(
+        workspace.read_with(&cx, |workspace, _| workspace.sidebar_groups.group_drag.is_none()),
+        "release clears the drag"
+    );
+    assert!(cx.debug_bounds("sidebar-group-drop-line").is_none(), "no line after release");
+    // 拖动不误触点击语义：三个组都还展开（6 条任务行）。
+    assert_eq!(
+        workspace.read_with(&cx, |workspace, cx| workspace
+            .sidebar_list_rows(cx)
+            .iter()
+            .filter(|row| matches!(row, task_groups::SidebarRow::Tab { .. }))
+            .count()),
+        6
+    );
+}

@@ -163,6 +163,18 @@ impl NebulaWorkspace {
         // 行的确定宽度：侧栏宽 − 侧栏 p_2 两边 − 列表右侧滚动条留白。
         // 与下面 `label_avail` 同一份减法口径，两者不能各算一套。
         let row_w = (self.sidebar_width - 16.0 - tab_scroll::TAB_SCROLL_GUTTER).max(1.0);
+        // 整组拖动的落点指示线：内容坐标换回列表坐标（相对可见窗口首行），
+        // 由列表容器裁剪；没激活或没算出落点就不画。
+        let drop_line = self
+            .sidebar_groups
+            .group_drag
+            .as_ref()
+            .filter(|drag| drag.active)
+            .and_then(|drag| drag.drop)
+            .map(|drop| {
+                drop.line_content_y - offsets.get(row_window.scroll).copied().unwrap_or(0.0)
+            })
+            .map(|y| (y, row_w));
         let items = rows
             .iter()
             .enumerate()
@@ -176,8 +188,10 @@ impl NebulaWorkspace {
                 SidebarRow::HostHeader { key, name, tabs, collapsed } => self
                     .render_ssh_host_header(row_w, row_ix, key, name, *tabs, *collapsed, cx)
                     .into_any_element(),
-                SidebarRow::GroupHeader { key, name, branch, tabs, collapsed } => self
-                    .render_group_header(row_w, row_ix, key, name, branch, *tabs, *collapsed, cx)
+                SidebarRow::GroupHeader { key, name, branch, tabs, collapsed, pinned } => self
+                    .render_group_header(
+                        row_w, row_ix, key, name, branch, *tabs, *collapsed, *pinned, cx,
+                    )
                     .into_any_element(),
                 SidebarRow::RecentSectionHeader { count, collapsed } => self
                     .render_recent_section_header(row_w, *count, *collapsed, cx)
@@ -658,8 +672,15 @@ impl NebulaWorkspace {
             .pb_2()
             .gap(px(tab_scroll::tab_row_gap(self.density)))
             // 待命阶段（未过阈值）的指针跟踪；激活后由根部罩层独占接管。
+            // 整组拖动同一条路：组头按下登记，这里过阈值激活（见
+            // `task_groups::group_drag`）。
             .on_mouse_move(cx.listener(|this, event, window, cx| {
                 this.update_tab_drag(event, window, cx);
+                this.update_group_drag(
+                    event.position,
+                    event.pressed_button == Some(MouseButton::Left),
+                    cx,
+                );
             }))
             // 「当前任务」分区头不进滚动列表，钉在列表上方（用户 2026-12-08
             // 裁定：列表滚动后右侧 +/⋯ 仍留在原位可点，同「最近任务」折叠时
@@ -670,7 +691,7 @@ impl NebulaWorkspace {
                 self.tabs_section_collapsed,
                 cx,
             ))
-            .child(self.wrap_rows_scroll_list(items, guides, bar, cx))
+            .child(self.wrap_rows_scroll_list(items, guides, bar, drop_line, cx))
             // 「最近任务」折叠时不进滚动列表：分区头钉在滚动区底部
             // （列表 flex_1 把它压到底）。
             .when_some(recent_pinned, |sidebar, header| sidebar.child(header));
