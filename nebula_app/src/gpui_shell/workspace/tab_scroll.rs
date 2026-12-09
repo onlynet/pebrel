@@ -251,6 +251,9 @@ impl NebulaWorkspace {
     /// （2026-11-06 裁定与经典侧栏行为对齐）。顶栏（ScrollHandle）立即滚。
     pub(super) fn reveal_active_tab(&mut self, cx: &gpui::App) {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
+            // 「最近选中时间」两个分支都要记：关闭当前标签后回到上次访问的
+            // 标签（`tab_recency`）读它，与侧栏用哪种行模型无关。
+            self.mark_sidebar_tab_selected();
             self.tabs_scroll_pending_reveal = true;
         } else {
             self.mark_sidebar_tab_selected();

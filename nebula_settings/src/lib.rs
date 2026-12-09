@@ -983,6 +983,10 @@ pub struct RuntimeSettings {
     /// AI 会话显示；关 = 经典扁平标签列表（含折叠动画与拖拽重排）。默认关。
     /// 已开会话即时生效。
     pub ai_agent_sidebar: bool,
+    /// 关闭当前标签后的落点：开 = 回到上次访问的标签；关 = 上游的下标规则
+    ///（相邻标签补位，关的是最后一个才落到前一个）。只影响关掉当前标签的
+    /// 情况。默认关。已开会话即时生效。
+    pub tab_close_recent: bool,
     /// Keep the automatic tab title on the local directory or SSH destination.
     pub static_tab_titles: bool,
     /// 新建本地终端是否把 Windows 系统代理写入代理环境变量。自定义代理地址
@@ -1193,6 +1197,7 @@ impl RuntimeSettings {
             multiline_paste_confirm: raw.bool_on("multiline_paste_confirm").unwrap_or(true),
             tab_close_visible: raw.bool_on("tab_close_visible").unwrap_or(true),
             ai_agent_sidebar: raw.bool_on("ai_agent_sidebar").unwrap_or(false),
+            tab_close_recent: raw.bool_on("tab_close_recent").unwrap_or(false),
             static_tab_titles: raw.bool_on("static_tab_titles").unwrap_or(false),
             terminal_proxy: raw.bool_on("terminal_proxy").unwrap_or(false),
             refresh_environment: raw.bool_on("refresh_environment").unwrap_or(true),
@@ -1589,6 +1594,7 @@ mod tests {
         assert!(settings.multiline_paste_confirm, "多行粘贴确认默认开（上游兼容）");
         assert!(settings.tab_close_visible, "标签关闭按钮默认可见（上游兼容）");
         assert!(!settings.static_tab_titles, "标签标题默认跟随 AI 任务标题（上游行为）");
+        assert!(!settings.tab_close_recent, "关闭后的落点默认走上游下标规则（兼容）");
         assert!(!settings.terminal_proxy, "终端网络代理上游默认关（兼容）");
         assert!(settings.powerline);
         assert!(settings.ghost);
@@ -1621,6 +1627,20 @@ mod tests {
         assert_eq!(settings.ssh_proxy_mode, ProxyModeName::Off);
         assert_eq!(settings.quick_terminal_hotkey, DEFAULT_QUICK_TERMINAL_HOTKEY);
         assert_eq!(settings.bell, BellModeName::Both);
+    }
+
+    #[test]
+    fn tab_close_recent_round_trips_and_stays_off_for_older_files() {
+        assert!(
+            RuntimeSettings::from_raw(&RawSettings::from_text("tab_close_recent=1\n"))
+                .tab_close_recent
+        );
+        assert!(
+            !RuntimeSettings::from_raw(&RawSettings::from_text("tab_close_recent=0\n"))
+                .tab_close_recent
+        );
+        // 旧配置没有这个键：回落上游的下标规则。
+        assert!(!RuntimeSettings::from_raw(&RawSettings::default()).tab_close_recent);
     }
 
     #[test]

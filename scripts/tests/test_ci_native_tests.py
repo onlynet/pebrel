@@ -195,6 +195,7 @@ class NativeSuiteTests(unittest.TestCase):
                           " or test(review_regression_font_fields_align_and_dropdown_toggles_with_search)"
                           " or test(ai_toast_setting_is_searchable_and_has_a_visible_switch)"
                           " or test(ai_agent_sidebar_setting_is_searchable_and_toggles_the_runtime)"
+                          " or test(tab_close_recent_setting_is_searchable_and_toggles_the_runtime)"
                           " or test(settings_search_replaces_keymap_search_and_keeps_section_queries)"
                           " or test(provider_key_dialog_blocks_clipboard_export_and_cancel_does_not_store)"
                           " or test(=gpui_shell::workspace::keyboard_bindings::tests::dispatch::hybrid_completion_uses_window_tab_dispatch_in_both_workspace_layouts)"

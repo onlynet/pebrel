@@ -29,6 +29,7 @@ const RESET_KEYS: &[&str] = &[
     "multiline_paste_confirm",
     "tab_close_visible",
     "ai_agent_sidebar",
+    "tab_close_recent",
     "static_tab_titles",
     "terminal_proxy",
     "refresh_environment",
@@ -249,6 +250,15 @@ mod tests {
         let restored = default_settings_text(original);
         assert_eq!(restored, "custom_data=keep\n");
         assert!(!RuntimeSettings::from_raw(&RawSettings::from_text(&restored)).ai_agent_sidebar);
+    }
+
+    #[test]
+    fn resetting_preferences_returns_to_the_adjacent_tab_after_closing() {
+        let original = "tab_close_recent=1\ncustom_data=keep\n";
+        assert!(RuntimeSettings::from_raw(&RawSettings::from_text(original)).tab_close_recent);
+        let restored = default_settings_text(original);
+        assert_eq!(restored, "custom_data=keep\n");
+        assert!(!RuntimeSettings::from_raw(&RawSettings::from_text(&restored)).tab_close_recent);
     }
 
     #[test]

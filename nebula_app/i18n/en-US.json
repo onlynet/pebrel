@@ -226,12 +226,12 @@
     "search": {
       "terms": {
         "application": "application app update version github support",
-        "appearance": "appearance ligatures theme custom template import export font opacity background blur language shader wgsl glsl terminal effects effect video gif cursor smooth motion icon dim inactive panes scrollback scrolling speed history ctrl wheel zoom ai agent sidebar tree groups recent",
+        "appearance": "appearance ligatures theme custom template import export font opacity background blur language shader wgsl glsl terminal effects effect video gif cursor smooth motion icon dim inactive panes scrollback scrolling speed history ctrl wheel zoom",
         "profiles": "profiles shell terminal completion command history clear startup environment refresh path ai message notifications toast alerts bell duration timeout persistent auto-dismiss",
         "providers": "providers provider ai api prediction prompt suggestions",
         "ssh": "ssh host remote connection",
         "network": "network proxy connectivity",
-        "interaction": "interaction copy paste tab panel focus follows mouse",
+        "interaction": "interaction copy paste tab panel focus follows mouse ai agent sidebar tree groups recent close last visited",
         "keymap": "keymap key binding shortcut quick terminal",
         "advanced": "advanced session tray restore startup autostart login silent",
         "backup": "backup cloud sync export restore webdav s3 sftp 123 nextcloud synology nas r2 minio snapshots",
@@ -366,6 +366,10 @@
         "jump_channel": "Could not open an outbound channel through SSH jump host {target}: {error}",
         "direct": "Could not connect directly to the test site: {error}"
       }
+    },
+    "tabs": {
+      "close_recent": "Return to the last visited tab after closing",
+      "close_recent_description": "Closing the active tab switches to the most recently visited tab instead of the adjacent one. Closing a background tab keeps the current tab."
     },
     "appearance": {
       "ai_agent_sidebar": "AI Agent sidebar",

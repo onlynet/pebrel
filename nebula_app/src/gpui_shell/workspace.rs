@@ -105,6 +105,7 @@ mod split_drag;
 use split_drag::SplitDrag;
 #[cfg(test)]
 use split_drag::split_drag_visual_geometry;
+mod tab_recency;
 mod tab_scroll;
 mod task_groups;
 mod task_groups_ssh;
@@ -1467,6 +1468,8 @@ impl NebulaWorkspace {
         // must first restore workspace chrome so an old entity cannot leave the
         // next active tab in an immersive layout.
         self.clear_reader_focus(cx);
+        // fork 增量：被关的是当前标签时，落点由 `tab_recency` 按设置裁定。
+        let closed_active = ix == self.active;
         let Some((tab, _meta)) = self.remove_tab_at(ix) else { return };
         if let WorkspaceTab::Terminal { panes, .. } = &tab {
             for pane in panes {
@@ -1490,6 +1493,7 @@ impl NebulaWorkspace {
             self.active -= 1;
         }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        self.activate_recent_tab_after_close(closed_active, cx);
         if let Err(error) = windowing::save_current_window_session(
             self.runtime_window_id,
             self.snapshot_session(cx),

@@ -74,6 +74,9 @@ pub struct Settings {
     /// AI Agent 侧边栏（任务分组/最近任务/仅 AI 会话状态）。侧栏与顶栏的
     /// 渲染分派每帧读取；关 = 经典扁平标签列表（main 行为）。
     pub ai_agent_sidebar: bool,
+    /// 关闭当前标签后回到上次访问的标签（`tab_close_recent`）。关 = 上游的
+    /// 下标规则（相邻标签补位）。关闭时读取；关后台标签不受影响。
+    pub tab_close_recent: bool,
     /// Pointer handlers and split rendering only read these cached preferences.
     pub focus_follows_mouse: bool,
     pub dim_inactive_panes: bool,
@@ -196,7 +199,8 @@ impl Settings {
 
     /// UI 测试基准：钉死出厂默认（界面字号 15px、经典侧栏），隔离本机持久
     /// 化设置——`Settings::load` 读真实 RuntimeSettings，本机 `ui_font_size=13`
-    /// 或 `ai_agent_sidebar=1` 会改变行高与渲染路径，布局断言按出厂基准设计
+    /// 或 `ai_agent_sidebar=1` 会改变行高与渲染路径，`tab_close_recent=1` 会
+    /// 改变关闭当前标签后的落点，布局与行为断言按出厂基准设计
     /// （2026-11-06 修复 ui_tests 4 个环境敏感失败；2026-11-09 收敛为共享
     /// 实现，扩展到 spinner/transfer 两族）。装载时序合同：init 内部会从真实
     /// 持久化重新 set_global，必须装在 init 之后；窗口首帧外观回调
@@ -208,6 +212,7 @@ impl Settings {
         settings.ui_font_size_px = 15.0;
         settings.ui_font_size_override = None;
         settings.ai_agent_sidebar = false;
+        settings.tab_close_recent = false;
         settings
     }
 
@@ -318,6 +323,7 @@ impl Settings {
             scroll_speed: runtime.scroll_speed,
             scrollbar_visibility: runtime.scrollbar_visibility,
             ai_agent_sidebar: runtime.ai_agent_sidebar,
+            tab_close_recent: runtime.tab_close_recent,
             focus_follows_mouse: runtime
                 .focus_follows_mouse
                 .unwrap_or(raw.mouse.focus_follows_mouse),
@@ -1255,4 +1261,10 @@ mod tests {
 /// 与出厂默认一致，也保证旧渲染路径在设置装载前可用。
 pub(crate) fn ai_agent_sidebar(cx: &App) -> bool {
     cx.try_global::<Settings>().is_some_and(|settings| settings.ai_agent_sidebar)
+}
+
+/// 关闭当前标签后是否回到上次访问的标签。无全局（初始化前/测试）时回落
+/// false = 上游下标规则。
+pub(crate) fn tab_close_recent(cx: &App) -> bool {
+    cx.try_global::<Settings>().is_some_and(|settings| settings.tab_close_recent)
 }

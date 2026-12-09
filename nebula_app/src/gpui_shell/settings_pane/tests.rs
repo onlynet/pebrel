@@ -500,7 +500,9 @@ fn ai_agent_sidebar_setting_is_searchable_and_toggles_the_runtime(cx: &mut gpui:
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    assert_eq!(pane.read_with(cx, |pane, _| pane.active_section), 1);
+    // 开关挂在「交互 → 标签与窗口 → 标签栏位置：左侧边栏」之下（2026-12-09）；
+    // 出厂默认的标签栏位置就是左侧边栏，所以未改动时这行直接可见。
+    assert_eq!(pane.read_with(cx, |pane, _| pane.active_section), 6);
     // 出厂默认关：未改动时无脏值，重置目标是写 "0"。
     assert_eq!(
         pane.read_with(cx, |pane, _| pane.setting_override("ai_agent_sidebar")),
@@ -520,6 +522,120 @@ fn ai_agent_sidebar_setting_is_searchable_and_toggles_the_runtime(cx: &mut gpui:
         Some((true, "0".to_owned()))
     );
     cx.update(|_, cx| assert!(crate::gpui_shell::config::ai_agent_sidebar(cx)));
+}
+
+/// 「AI Agent 侧边栏」是「标签栏位置」的从属项：选左侧边栏时缩进挂在它下面，
+/// 切到「顶部」后整行收起（用户 2026-12-09 裁定）——该开关只对左侧边栏有意义。
+#[cfg(feature = "gpui-test-support")]
+#[gpui::test]
+fn ai_agent_sidebar_row_follows_the_left_sidebar_tab_position(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_global(crate::gpui_shell::config::Settings::factory_baseline_settings());
+    });
+    let mut pane_out = None;
+    let (_, mut cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| SettingsPane::new(window, cx));
+        view.update(cx, |pane, _| {
+            pane.runtime = RuntimeSettings::from_raw(&nebula_settings::RawSettings::default());
+            pane.active_section = 6;
+        });
+        pane_out = Some(view.clone());
+        gpui_component::Root::new(view, window, cx)
+    });
+    let pane = pane_out.unwrap();
+    cx.simulate_resize(gpui::size(px(1280.0), px(1600.0)));
+    cx.run_until_parked();
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    };
+    draw(&mut cx);
+    assert!(cx.debug_bounds("nebula-switch-ai_agent_sidebar").is_some());
+    // 行选择器带本地化标签：按当前界面语言取，不写死中英文。
+    let row = |cx: &mut gpui::VisualTestContext, message: crate::i18n::Message| {
+        let label = cx.update(|_, cx| crate::gpui_shell::config::ui_language(cx).text(message));
+        cx.debug_bounds(format!("settings-row-{label}").leak())
+            .unwrap_or_else(|| panic!("row {label} renders"))
+    };
+    let nested = row(&mut cx, crate::i18n::Message::SettingsAppearanceAiAgentSidebar);
+    let sibling = row(&mut cx, crate::i18n::Message::SettingsPaneKeepTabTitles);
+    let position = cx.debug_bounds("settings-choices-tabs_position").expect("标签栏位置已渲染");
+    // 从属关系要看得出来：开关在「标签栏位置」下方，并且比同组普通行缩进一级。
+    assert!(nested.top() >= position.bottom(), "below the tab bar position row");
+    assert!(
+        nested.left() >= sibling.left() + px(crate::gpui_shell::settings_pane::design::CARD_PAD_X),
+        "indented under the tab bar position row"
+    );
+
+    pane.update(cx, |pane, cx| {
+        pane.runtime.tabs_position = nebula_settings::TabsPositionName::Top;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(&mut cx);
+    assert!(
+        cx.debug_bounds("nebula-switch-ai_agent_sidebar").is_none(),
+        "top tabs hide the sidebar-only switch"
+    );
+}
+
+/// `tab_close_recent` 开关在「交互 → 标签与窗口」可搜到，点击要真的落到运行时
+/// 字段上（关闭当前标签后回到上次访问的标签）。
+#[cfg(feature = "gpui-test-support")]
+#[gpui::test]
+fn tab_close_recent_setting_is_searchable_and_toggles_the_runtime(cx: &mut gpui::TestAppContext) {
+    use crate::gpui_shell::settings_fixture::{SettingsBytesGuard, lock_theme_studio};
+
+    // 点击开关会写 `tab_close_recent=`：与 theme studio 夹具同一把锁，并原样
+    // 恢复用户的设置文件。
+    let _fixture_guard = lock_theme_studio();
+    let _guard = SettingsBytesGuard::capture();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_global(crate::gpui_shell::config::Settings::load(ThemeName::Nord));
+    });
+    let mut pane_out = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| SettingsPane::new(window, cx));
+        view.update(cx, |pane, _| {
+            pane.runtime = RuntimeSettings::from_raw(&nebula_settings::RawSettings::default());
+        });
+        pane_out = Some(view.clone());
+        gpui_component::Root::new(view, window, cx)
+    });
+    let pane = pane_out.unwrap();
+    cx.simulate_resize(gpui::size(px(1280.0), px(1600.0)));
+    cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.settings_search_input
+                .update(cx, |input, cx| input.replace_all("上次访问", window, cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    assert_eq!(pane.read_with(cx, |pane, _| pane.active_section), 6);
+    // 出厂默认关：未改动时无脏值，重置目标是写 "0"。
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.setting_override("tab_close_recent")),
+        Some((false, "0".to_owned()))
+    );
+    let bounds =
+        cx.debug_bounds("nebula-switch-tab_close_recent").expect("关闭后回到上次访问的开关已渲染");
+    assert!(bounds.size.width > px(0.0) && bounds.size.height > px(0.0));
+    assert!(bounds.origin.y >= px(0.0) && bounds.bottom() <= px(1600.0));
+
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(pane.read_with(cx, |pane, _| pane.runtime.tab_close_recent));
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.setting_override("tab_close_recent")),
+        Some((true, "0".to_owned()))
+    );
+    cx.update(|_, cx| assert!(crate::gpui_shell::config::tab_close_recent(cx)));
 }
 
 #[test]

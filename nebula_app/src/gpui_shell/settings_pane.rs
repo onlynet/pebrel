@@ -821,6 +821,7 @@ impl SettingsPane {
             "multiline_paste_confirm" => flag!(multiline_paste_confirm),
             "tab_close_visible" => flag!(tab_close_visible),
             "ai_agent_sidebar" => flag!(ai_agent_sidebar),
+            "tab_close_recent" => flag!(tab_close_recent),
             "static_tab_titles" => flag!(static_tab_titles),
             "terminal_proxy" => flag!(terminal_proxy),
             "refresh_environment" => flag!(refresh_environment),
@@ -1469,6 +1470,22 @@ impl SettingsPane {
                         help("tabs_position", language),
                         cx,
                     ))
+                    // 「AI Agent 侧边栏」只对左侧边栏有意义（用户 2026-12-09
+                    // 裁定）：缩进挂在「标签栏位置」之下，选「顶部」时整行收起。
+                    .when(
+                        self.runtime.tabs_position == nebula_settings::TabsPositionName::Sidebar,
+                        |group| {
+                            group.child(div().pl(px(design::CARD_PAD_X)).child(self.switch_row(
+                                "ai_agent_sidebar",
+                                language.text(crate::i18n::Message::SettingsAppearanceAiAgentSidebar),
+                                language.text(
+                                    crate::i18n::Message::SettingsAppearanceAiAgentSidebarDescription,
+                                ),
+                                self.runtime.ai_agent_sidebar,
+                                cx,
+                            )))
+                        },
+                    )
                     .child(self.select_row(
                         "tab_reveal",
                         language.pick("标签展开动效", "Tab reveal animation"),
@@ -1479,6 +1496,13 @@ impl SettingsPane {
                         "new_tab_position",
                         language.pick("新标签位置", "New tab position"),
                         help("new_tab_position", language),
+                        cx,
+                    ))
+                    .child(self.switch_row(
+                        "tab_close_recent",
+                        language.text(crate::i18n::Message::SettingsTabsCloseRecent),
+                        language.text(crate::i18n::Message::SettingsTabsCloseRecentDescription),
+                        self.runtime.tab_close_recent,
                         cx,
                     ))
                     .child(self.select_row(

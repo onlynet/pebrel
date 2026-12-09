@@ -1126,6 +1126,74 @@ fn ai_agent_sidebar_toggle_switches_renderers(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-tab-0").is_some(), "grouped rows render");
 }
 
+/// `tab_close_recent`（用户 2026-12-09 裁定）的公共前置：打开 4 个标签，按
+/// 给定顺序点过去、停在最后一个上，并按参数热切换两个开关。停在 1 号时关掉
+/// 它：上游下标规则落到原 2 号（关闭后下标 1），「上次访问」是倒数第二个。
+fn open_workspace_visited_in_order(
+    order: &[usize],
+    agent_sidebar: bool,
+    tab_close_recent: bool,
+    cx: &mut TestAppContext,
+) -> (tempfile::TempDir, Entity<NebulaWorkspace>, VisualTestContext) {
+    let (directory, workspace, mut cx) = open_workspace(4, cx);
+    cx.update(|_, cx| {
+        let mut settings = baseline_settings();
+        settings.ai_agent_sidebar = agent_sidebar;
+        settings.tab_close_recent = tab_close_recent;
+        cx.set_global(settings);
+    });
+    cx.run_until_parked();
+    for ix in order {
+        click_tab(format!("top-tab-{ix}").leak(), &mut cx);
+    }
+    (directory, workspace, cx)
+}
+
+fn close_tab(workspace: &Entity<NebulaWorkspace>, ix: usize, cx: &mut VisualTestContext) {
+    workspace.update_in(cx, |workspace, window, cx| workspace.close_tab(ix, window, cx));
+    cx.run_until_parked();
+}
+
+fn active_tab(workspace: &Entity<NebulaWorkspace>, cx: &VisualTestContext) -> usize {
+    workspace.read_with(cx, |workspace, _| workspace.active)
+}
+
+/// 出厂默认关：落点仍是上游的下标规则（相邻标签补位）。
+#[gpui::test]
+fn closing_the_active_tab_keeps_the_adjacent_tab_by_default(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx) =
+        open_workspace_visited_in_order(&[3, 0, 1], false, false, cx);
+    assert_eq!(active_tab(&workspace, &cx), 1);
+    close_tab(&workspace, 1, &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 1, "原 2 号补位");
+}
+
+/// 开启后回到上次访问的标签；关后台标签时当前标签不动。
+#[gpui::test]
+fn closing_the_active_tab_returns_to_the_last_visited_tab(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx) =
+        open_workspace_visited_in_order(&[3, 0, 1], false, true, cx);
+    close_tab(&workspace, 1, &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 0, "上次访问的是 0 号，不是补位的原 2 号");
+    // 剩 [0, 原 2 号, 原 3 号]。再切到原 2 号，让「上次访问」重新指向 0 号：
+    // 此时关后台标签（原 3 号）若误按访问次序选落点，会跳回 0 号。
+    click_tab("top-tab-1", &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 1);
+    close_tab(&workspace, 2, &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 1, "关后台标签不动当前标签");
+}
+
+/// 分组树侧栏的 reveal 分支不走经典行模型，访问次序同样要记。期望落点取原
+/// 3 号而不是 0 号：夹具首帧的外观回调会按当时仍是经典侧栏的全局设置给 0 号
+/// 打过点，拿 0 号当期望值的话，去掉分组分支的打点测试也照过。
+#[gpui::test]
+fn grouped_sidebar_also_remembers_the_last_visited_tab(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx) =
+        open_workspace_visited_in_order(&[0, 3, 1], true, true, cx);
+    close_tab(&workspace, 1, &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 2, "原 3 号（关闭后下标 2），不是补位的原 2 号");
+}
+
 /// 分组侧栏的 reveal 不写回经典口径（2026-11-06 修复）：`tabs_scroll` 在
 /// 分组模式是行索引（含分区头/组头），旧实现按经典均匀窗口（任务索引）
 /// 钳制写回，会把用户滚到的位置拉回任务口径上限——点击可见任务滚动条也

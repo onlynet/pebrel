@@ -40,6 +40,7 @@ pub fn ui_value_kind(key: &str) -> Option<UiValueKind> {
         | "dim_inactive_panes"
         | "multiline_paste_confirm"
         | "tab_close_visible"
+        | "tab_close_recent"
         | "static_tab_titles"
         | "powerline"
         | "ghost"
