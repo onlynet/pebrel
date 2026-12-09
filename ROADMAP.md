@@ -140,7 +140,7 @@
   `dist/Pebrel-v2.6.6-macos-x64-c4b50751.dmg` /
   `dist/Pebrel-v2.6.6-c4b50751.app`。分支已推送到 origin（968901e1 起）。
 - 2026-12-09 关闭当前标签后回到上次访问的标签 + 设置项归位（用户裁定；同
-  分支，已提交 6ad46504，未推送）：
+  分支，已提交 6ad46504）：
   - 起因：用户报告关掉当前任务后激活的是相邻位置的任务，而不是上一次访问
     的那个。查证为上游行为：`finish_close_tab` 保下标（v2.6.6 与 upstream/main
     是同一段，blame 467c087dc / f1572c7f7），fork 没有改过这条链路，工作区也
@@ -169,8 +169,17 @@
     gpui-test-support` 两种配置）；fmt 0 差异；platform cfg 456/459；
     `check_architecture.py --base v2.6.6` 0 ERROR；i18n 合同 24 过、行数预算
     2 过、CI 镜像测试 18 过（新测试已入 nextest `theme-studio` 串行组）。
-  - 待办：实机验收未做（开关生效、设置页两行位置与缩进、切到「顶部」后
-    收起、搜索落点）。
+  - 待办：无。开关生效、设置页两行位置与缩进、切到「顶部」后收起、搜索
+    落点已由用户实机验收通过（2026-12-09），随后要求打包并推送。
+- 2026-12-09 产物（13:12，02d66600 clean）：`dist/Pebrel-v2.6.6-macos-x64.dmg`
+  （48473094 B ≈ 46 MB，SHA256
+  `c75e1ce94066de05af50a1bff32962fffa4e935e7936c7d2bbeaf6e7ca957a6f`）与散装
+  `dist/Pebrel.app`；挂载验收通过（最低系统 12.0、版本 2.6.6 build 1、
+  bundle id、两枚二进制 x86_64、codesign、`--version` 输出
+  `Pebrel 2.6.6 (02d66600)` 与 HEAD 一致），干净 detach。未做进程存活验证；
+  散装 `dist/Pebrel.app` 未被 `open` 启动。12-08 15:08 的包改名保留为
+  `dist/Pebrel-v2.6.6-macos-x64-968901e1.dmg` /
+  `dist/Pebrel-v2.6.6-968901e1.app`。分支已推送到 origin（6ad46504 起）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 
