@@ -691,7 +691,7 @@ impl NebulaWorkspace {
                 self.tabs_section_collapsed,
                 cx,
             ))
-            .child(self.wrap_rows_scroll_list(items, guides, bar, drop_line, cx))
+            .child(self.wrap_rows_scroll_list(items, guides, bar, drop_line, &row_window, cx))
             // 「最近任务」折叠时不进滚动列表：分区头钉在滚动区底部
             // （列表 flex_1 把它压到底）。
             .when_some(recent_pinned, |sidebar, header| sidebar.child(header));

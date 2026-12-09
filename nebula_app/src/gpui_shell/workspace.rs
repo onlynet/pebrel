@@ -1470,7 +1470,11 @@ impl NebulaWorkspace {
         self.clear_reader_focus(cx);
         // fork 增量：被关的是当前标签时，落点由 `tab_recency` 按设置裁定。
         let closed_active = ix == self.active;
+        // fork 增量：分组侧栏的滚动锚点——被关任务在滚动窗口上方时，删除后
+        // 窗口里的内容不上移。
+        let scroll_anchor = self.anchor_before_removal(ix, cx);
         let Some((tab, _meta)) = self.remove_tab_at(ix) else { return };
+        self.anchor_after_removal(scroll_anchor, cx);
         if let WorkspaceTab::Terminal { panes, .. } = &tab {
             for pane in panes {
                 self.runtime_hub.record_pane_closed(self.runtime_window_id, pane.id);

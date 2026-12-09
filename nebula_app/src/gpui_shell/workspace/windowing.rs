@@ -1506,7 +1506,7 @@ impl NebulaWorkspace {
         }
         let detached = match payload
             .source
-            .update(cx, |source, _| source.detach_terminal_tab(payload.pane_id))
+            .update(cx, |source, cx| source.detach_terminal_tab(payload.pane_id, cx))
         {
             Ok(Some(detached)) => detached,
             _ => return false,
@@ -1550,9 +1550,13 @@ impl NebulaWorkspace {
         true
     }
 
-    fn detach_terminal_tab(&mut self, pane_id: u64) -> Option<DetachedTerminalTab> {
+    fn detach_terminal_tab(&mut self, pane_id: u64, cx: &App) -> Option<DetachedTerminalTab> {
         let ix = self.tab_of_pane(pane_id)?;
+        // fork 增量：分组侧栏的滚动锚点——被拖走的任务在滚动窗口上方时，
+        // 源窗口的内容不上移。
+        let scroll_anchor = self.anchor_before_removal(ix, cx);
         let (tab, meta) = self.remove_tab_at(ix)?;
+        self.anchor_after_removal(scroll_anchor, cx);
         let WorkspaceTab::Terminal { panes, .. } = &tab else {
             self.insert_tab_at(ix, tab, meta);
             return None;

@@ -8,7 +8,11 @@
 //! 「滚到 active」走 pending 标志：事件路径（新建/激活/恢复 tab）只置
 //! [`NebulaWorkspace::tabs_scroll_pending_reveal`]，实际窗口在 render 侧由
 //! 行模型换算——那里才有完整分组信息；用户滚轮或拖 thumb 会消费并清除
-//! pending，之后 render 只做越界钳制，不写回滚动状态。
+//! pending，之后 render 只做越界钳制。分组模式下 pending 在滚轮/拖 thumb
+//! 之前一直有效，render 每帧按 `tabs_scroll` 重算揭示，并把**实际生效的
+//! 窗口起点回写**为 `tabs_scroll`（[`NebulaWorkspace::sync_tabs_scroll_to`]，
+//! 2026-12-09 裁定）：揭示与钳制因此是幂等的，下一次 reveal 以用户看到的
+//! 窗口为基准，不会在切到窗口外的标签后再点可见任务时跳动。
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -147,6 +151,14 @@ pub(super) struct RowsWindow {
     pub(super) rows: usize,
 }
 
+/// 结构删除（关闭、拖到别的窗口）前的滚动锚点（分组侧栏）：视觉窗口顶、
+/// 被删块的末行与删前总行数。
+pub(super) struct RemovalAnchor {
+    top: usize,
+    block_end: Option<usize>,
+    rows: usize,
+}
+
 impl NebulaWorkspace {
     pub(super) fn tab_row_pitch(&self) -> f32 {
         tab_row_height(self.density) + tab_row_gap(self.density)
@@ -191,8 +203,9 @@ impl NebulaWorkspace {
     /// 往前放得下的尾部」，最后一行永远整行在视口内（2026-11-28 修复：此前
     /// 行数从顶部数、`max = len − show`，滚到底最后一行被容器底边裁掉）。
     /// pending reveal 时把 active tab 所在行滚入视口，否则仅钳制越界。
-    /// **不写回** `tabs_scroll`——滚轮/拖拽才是持久滚动状态的拥有者，render
-    /// 只做虚拟修正。
+    /// active 行不在行模型里（所在组/分区被用户折叠）时同样只钳制：没有可
+    /// 揭示的行，拉到顶部只会让列表无故跳动。本函数**不写** `tabs_scroll`；
+    /// 分组模式下 render 槽在 prepaint 里把算出的窗口起点回写（见模块头）。
     pub(super) fn rows_window(&self, rows: &[SidebarRow], heights: &[f32]) -> RowsWindow {
         let gap = tab_row_gap(self.density);
         let avail_h = self.tabs_viewport_h;
@@ -201,17 +214,19 @@ impl NebulaWorkspace {
         // 末位最迟落在末行：视口矮到连末行都放不下（放不下就是 0 行）时，
         // 滚动位置也不越过末行。
         let max = task_groups::max_row_scroll(heights.len(), tail.max(1));
-        let scroll = if self.tabs_scroll_pending_reveal {
-            let row_ix = rows
-                .iter()
-                .position(|row| matches!(row, SidebarRow::Tab { ix, .. } if *ix == self.active))
-                .unwrap_or(0);
-            task_groups::clamp_row_scroll(
+        let active_row = self
+            .tabs_scroll_pending_reveal
+            .then(|| {
+                rows.iter()
+                    .position(|row| matches!(row, SidebarRow::Tab { ix, .. } if *ix == self.active))
+            })
+            .flatten();
+        let scroll = match active_row {
+            Some(row_ix) => task_groups::clamp_row_scroll(
                 task_groups::reveal_row(row_ix, self.tabs_scroll, heights, avail_h, gap),
                 max,
-            )
-        } else {
-            task_groups::clamp_row_scroll(self.tabs_scroll, max)
+            ),
+            None => task_groups::clamp_row_scroll(self.tabs_scroll, max),
         };
         let show = task_groups::rows_fit_from(heights, scroll, avail_h, gap);
         RowsWindow { scroll, show, max, rows: rows.len() }
@@ -245,10 +260,13 @@ impl NebulaWorkspace {
 
     /// 激活/新建 tab 的揭示。两条侧栏路径各取所需，互不干扰：
     /// 经典均匀窗口在这里即时换算写回（main 行为，无行模型可等）；分组
-    /// 行模型只在 render 侧完整，交给 pending 标志换算，且**不写回**
+    /// 行模型交给 pending 标志、由 render 侧按行口径换算，事件路径**不写回**
     /// `tabs_scroll`——分组口径的 scroll 是行索引，经典口径的钳制会把
     /// 用户滚到的位置拉回任务口径上限，点击可见任务滚动条也向上跳
-    /// （2026-11-06 裁定与经典侧栏行为对齐）。顶栏（ScrollHandle）立即滚。
+    /// （2026-11-06 裁定与经典侧栏行为对齐）。render 算出的窗口由
+    /// [`Self::sync_tabs_scroll_to`] 回写成基准（2026-12-09 裁定：此前揭示
+    /// 结果只是虚拟的，切到窗口外的标签后再点可见任务会以旧基准重算而
+    /// 跳动）。顶栏（ScrollHandle）立即滚。
     pub(super) fn reveal_active_tab(&mut self, cx: &gpui::App) {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
             // 「最近选中时间」两个分支都要记：关闭当前标签后回到上次访问的
@@ -407,15 +425,18 @@ impl NebulaWorkspace {
     /// 可见窗口首行）的树线矩形，垫在行底之下先画。thumb 维持「悬停/拖拽
     /// 才显示」；不溢出时 `tabs_overlay_bar` 直接给 `None`，一屏可展示就
     /// 永远没有滚动条。`drop_line` 是整组拖动的落点指示线（同坐标系的 y
-    /// 与行宽），没有拖动就不画。
+    /// 与行宽），没有拖动就不画。`window` 是本帧实际生效的行窗口，起点在
+    /// prepaint 里回写为基准。
     pub(super) fn wrap_rows_scroll_list(
         &self,
         items: impl IntoIterator<Item = gpui::AnyElement>,
         guides: Vec<task_groups::TreeGuide>,
         bar: Option<OverlayScrollbar>,
         drop_line: Option<(f32, f32)>,
+        window: &RowsWindow,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let (window_scroll, window_show) = (window.scroll, window.show);
         let dragging = self.tabs_scroll_grab.is_some();
         let show_thumb = bar.is_some() && (self.tabs_list_hot || dragging);
         let workspace = cx.entity().downgrade();
@@ -450,6 +471,9 @@ impl NebulaWorkspace {
                 canvas(
                     move |bounds, _, cx| {
                         let _ = workspace.update(cx, |this, cx| {
+                            // 本帧实际生效的窗口起点先回写为基准：必须早于
+                            // 视口探针，否则会被同帧按新视口做的钳制覆盖。
+                            this.sync_tabs_scroll_to(window_scroll, window_show);
                             // 视口探针与最近任务门控探针合一：同一容器
                             // 常驻（幂等），侧栏不可见时不渲染即自灭。
                             this.remember_tabs_list_bounds(bounds, cx);
@@ -526,6 +550,18 @@ impl NebulaWorkspace {
             .into_any_element()
     }
 
+    /// 把本帧实际生效的窗口起点回写为持久基准（2026-12-09 裁定）。render 的
+    /// 虚拟修正（pending 揭示、越界钳制）由此成为下一次 reveal 的基准，不再
+    /// 与用户看到的窗口脱钩；render 仍不主动改变窗口。视口未量到或窗口放
+    /// 不下一行（`reveal_row` 对此返回 0，回写会让基准在 0 与末位间翻转）时
+    /// 不写。不 notify：本帧输出不变。
+    fn sync_tabs_scroll_to(&mut self, scroll: usize, show: usize) {
+        if self.tabs_viewport_h < 1.0 || show == 0 {
+            return;
+        }
+        self.tabs_scroll = scroll;
+    }
+
     fn remember_tabs_list_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         let h = f32::from(bounds.size.height);
         let w = f32::from(bounds.size.width);
@@ -578,6 +614,42 @@ impl NebulaWorkspace {
     /// 分组折叠/展开后行数变化：事件路径（有 `cx`）就地精确钳制。
     pub(super) fn clamp_rows_after_group_toggle(&mut self, cx: &gpui::App) {
         self.clamp_rows_scroll_now(cx);
+    }
+
+    /// 删除 `ix` 号标签前调用：记下视觉窗口顶（含 pending 揭示）与被删块的
+    /// 末行——条目行；其组折叠时条目不在行模型，块以组头结束。经典侧栏与
+    /// 标签不存在时返回 `None`。
+    pub(super) fn anchor_before_removal(&self, ix: usize, cx: &gpui::App) -> Option<RemovalAnchor> {
+        if !crate::gpui_shell::config::ai_agent_sidebar(cx) || ix >= self.tabs.len() {
+            return None;
+        }
+        let rows = self.sidebar_list_rows(cx);
+        let (heights, _) = self.rows_geometry(&rows, cx);
+        let top = self.rows_window(&rows, &heights).scroll;
+        let block_end = rows
+            .iter()
+            .position(|row| matches!(row, SidebarRow::Tab { ix: at } if *at == ix))
+            .or_else(|| {
+                let key = self.tab_group_info(ix, cx).key;
+                rows.iter().position(
+                    |row| matches!(row, SidebarRow::GroupHeader { key: at, .. } if *at == key),
+                )
+            });
+        Some(RemovalAnchor { top, block_end, rows: rows.len() })
+    }
+
+    /// 删除后调用（紧随 `remove_tab_at`）：被删行数 = 删前删后总行数之差；
+    /// 被删块连续且以 `block_end` 结束（条目，及其组清空时紧邻其上的组头 /
+    /// 主机头 / SSH 分区头）。位于窗口顶之上的行数从基准里扣掉，窗口里的
+    /// 内容不因删除而上移。
+    pub(super) fn anchor_after_removal(&mut self, anchor: Option<RemovalAnchor>, cx: &gpui::App) {
+        let Some(anchor) = anchor else { return };
+        let Some(end) = anchor.block_end else { return };
+        let rows = self.sidebar_list_rows(cx);
+        let removed = anchor.rows.saturating_sub(rows.len());
+        let block_start = (end + 1).saturating_sub(removed);
+        let removed_above = anchor.top.clamp(block_start, end + 1) - block_start;
+        self.tabs_scroll = anchor.top.saturating_sub(removed_above);
     }
 
     // ---- 经典侧栏（`ai_agent_sidebar` 关）的列表槽与视口探针：main 原样 ----

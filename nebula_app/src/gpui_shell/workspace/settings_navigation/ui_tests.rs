@@ -1506,3 +1506,257 @@ fn dragging_a_group_header_only_lands_on_group_boundaries(cx: &mut TestAppContex
         6
     );
 }
+
+// ---- 分组侧栏的滚动基准（用户 2026-12-09 报）：render 回写、折叠回退与
+// ---- 删除锚定。行号口径：组头为行 0，任务 ix 在行 ix + 1。
+
+/// render 回写合同：持久基准 `tabs_scroll` 等于当前实际生效的窗口起点。
+/// 先重画一帧，让 prepaint 的回写落地。
+fn assert_scroll_baseline_synced(workspace: &Entity<NebulaWorkspace>, cx: &mut VisualTestContext) {
+    redraw(cx);
+    let (stored, window) = workspace.read_with(cx, |workspace, cx| {
+        let rows = workspace.sidebar_list_rows(cx);
+        let (heights, _) = workspace.rows_geometry(&rows, cx);
+        (workspace.tabs_scroll, workspace.rows_window(&rows, &heights).scroll)
+    });
+    assert_eq!(stored, window, "tabs_scroll tracks the rendered window");
+}
+
+/// 切到滚动窗口外的任务后（通知点击走同一入口 `activate_tab`），再点窗口里
+/// 的另一个任务，列表不得移动：此前 render 的揭示结果不回写基准，下一次
+/// reveal 以旧基准重算。锚点行在两个候选窗口里都可见，断言失败才是「位置
+/// 变了」而不是「行不可见」。
+#[gpui::test]
+fn clicking_a_visible_task_after_an_out_of_window_activation_keeps_the_window(
+    cx: &mut TestAppContext,
+) {
+    let (_directory, workspace, mut cx, _wheel_down, _viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(19, window, cx));
+    cx.run_until_parked();
+    let anchor = tab_bounds("sidebar-tab-17", &mut cx);
+    click_tab("sidebar-tab-18", &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 18, "the click reaches the task row");
+    assert_eq!(
+        tab_bounds("sidebar-tab-17", &mut cx).origin,
+        anchor.origin,
+        "clicking a visible task must not move the list"
+    );
+    assert_scroll_baseline_synced(&workspace, &mut cx);
+}
+
+/// `tab_close_recent` 关掉当前任务、回到滚动窗口外的上次访问任务后，再点
+/// 窗口里的另一个任务，列表不得移动。回退目标必须落在与旧基准不同的窗口：
+/// 回退到列表顶部时旧基准恰好就是那个窗口，修复前也是绿的。
+#[gpui::test]
+fn clicking_a_visible_task_after_closing_to_an_out_of_window_tab_keeps_the_window(
+    cx: &mut TestAppContext,
+) {
+    let (_directory, workspace, mut cx, _wheel_down, _viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    // 两个开关一起装：只装 `tab_close_recent` 会把 `ai_agent_sidebar` 复位成关。
+    cx.update(|_, cx| {
+        let mut settings = baseline_settings();
+        settings.ai_agent_sidebar = true;
+        settings.tab_close_recent = true;
+        cx.set_global(settings);
+    });
+    cx.run_until_parked();
+    // 访问次序 19 → 0：关掉 0 号回到 19 号（关闭后下标 18，在列表底部、窗口外）。
+    for ix in [19, 0] {
+        workspace
+            .update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(ix, window, cx));
+        cx.run_until_parked();
+    }
+    close_tab(&workspace, 0, &mut cx);
+    assert_eq!(
+        active_tab(&workspace, &cx),
+        18,
+        "closing the active tab returns to the last visited one"
+    );
+    let anchor = tab_bounds("sidebar-tab-10", &mut cx);
+    click_tab("sidebar-tab-14", &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 14, "the click reaches the task row");
+    assert_eq!(
+        tab_bounds("sidebar-tab-10", &mut cx).origin,
+        anchor.origin,
+        "clicking a visible task must not move the list"
+    );
+    assert_scroll_baseline_synced(&workspace, &mut cx);
+}
+
+/// 在 render 侧回写（而不是只在事件路径写回）的理由：reveal 之后视口再变，
+/// render 重算的窗口仍要成为基准。视口压矮后基准跟上，再点可见任务不跳。
+#[gpui::test]
+fn resizing_after_an_out_of_window_activation_keeps_the_baseline_synced(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx, _wheel_down, _viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(19, window, cx));
+    cx.run_until_parked();
+    // 列表视口压到约 300px（组头 + 三个条目）。首帧按旧视口回写、探针按新
+    // 高度钳制并 notify，第二帧才收敛，所以多画一帧。
+    let chrome =
+        900.0 - f32::from(workspace.read_with(&cx, |workspace, _| workspace.tabs_viewport_h));
+    cx.simulate_resize(gpui::size(px(1280.0), px(chrome + 300.0)));
+    cx.run_until_parked();
+    redraw(&mut cx);
+    assert_scroll_baseline_synced(&workspace, &mut cx);
+    let anchor = tab_bounds("sidebar-tab-18", &mut cx);
+    click_tab("sidebar-tab-17", &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 17, "the click reaches the task row");
+    assert_eq!(
+        tab_bounds("sidebar-tab-18", &mut cx).origin,
+        anchor.origin,
+        "clicking a visible task must not move the list"
+    );
+}
+
+/// 关闭滚动窗口上方的后台任务：被删行之上的内容不得整体上移（删除锚定）。
+/// 当前任务先落在窗口里，关后台标签触发的 reveal 才不会把列表拉走。
+#[gpui::test]
+fn closing_a_task_above_the_window_keeps_the_visible_rows_in_place(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx, wheel_down, _viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(10, window, cx));
+    cx.run_until_parked();
+    // 滚 8 格：窗口顶落在 7 号任务行，0–6 号留在窗口上方；滚轮同时消费
+    // pending，之后的窗口位置只由基准决定。
+    wheel_down(&mut cx, 8);
+    // 锚点跟住同一个任务：关掉 1 号后原 15 号的下标变成 14。
+    let anchor = tab_bounds("sidebar-tab-15", &mut cx);
+    close_tab(&workspace, 1, &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 9, "closing a background tab keeps the active one");
+    assert_eq!(
+        tab_bounds("sidebar-tab-14", &mut cx).origin,
+        anchor.origin,
+        "deleting a row above the window must not shift the visible rows"
+    );
+}
+
+/// 用户自己折叠当前任务所在组：active 行不在行模型里，reveal 退回钳制，列表
+/// 不再每帧被拉到顶部（pending 只由滚轮和 thumb 清除）。
+#[gpui::test]
+fn collapsing_the_active_tab_group_keeps_the_window_in_place(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    workspace.update(&mut cx, |workspace, cx| {
+        // 行模型 9 行：组头 + 两条任务 ×3。视口 136px：从组头起放得下组头和
+        // 一条任务，从任务起放得下两条任务。
+        workspace.tabs_viewport_h = 136.0;
+        workspace.tabs_scroll = 3; // 窗口 [3, 5)：beta 组头 + beta 的第一条任务
+        workspace.active = 2;
+        workspace.reveal_active_tab(cx);
+        let window_top = |workspace: &NebulaWorkspace, cx: &gpui::App| {
+            let rows = workspace.sidebar_list_rows(cx);
+            let (heights, _) = workspace.rows_geometry(&rows, cx);
+            workspace.rows_window(&rows, &heights).scroll
+        };
+        assert_eq!(window_top(workspace, cx), 3, "the active task is visible where the user is");
+        let beta = workspace.tab_group_info(2, cx).key.clone();
+        workspace.sidebar_groups.collapsed.insert(beta, true);
+        workspace.reveal_active_tab(cx);
+        assert_eq!(
+            window_top(workspace, cx),
+            3,
+            "a user-collapsed group no longer pulls the list to the top"
+        );
+        assert_eq!(
+            workspace.sidebar_groups.collapsed.values().filter(|collapsed| **collapsed).count(),
+            1,
+            "the group stays collapsed"
+        );
+    });
+}
+
+/// 切换侧栏模式时 `tabs_scroll` 的两种口径（分组 = 行索引、经典 = 任务索引）
+/// 各自被 reveal 收敛：切到经典后窗口合法且当前任务可见，切回分组后持久基准
+/// 重新等于实际窗口。锁定「口径错位不是可见问题」的结论。
+#[gpui::test]
+fn switching_sidebar_modes_keeps_the_active_tab_visible(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx, _wheel_down, _viewport_bottom) =
+        overflowing_agent_sidebar(cx);
+    // 分组模式下切到窗口外的任务：render 把行口径的窗口起点回写成基准。
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(19, window, cx));
+    cx.run_until_parked();
+    assert_scroll_baseline_synced(&workspace, &mut cx);
+    // 切到经典（设置页改开关后热应用里的 reveal）：经典分支即时钳制到任务
+    // 口径并写回，当前任务可见。不直接调 `apply_runtime_settings`：它从运行时
+    // 设置存储重载全局，空 HOME 下会把被测开关冲回出厂默认。
+    cx.update(|_, cx| {
+        let mut settings = baseline_settings();
+        settings.ai_agent_sidebar = false;
+        cx.set_global(settings);
+    });
+    workspace.update(&mut cx, |workspace, cx| workspace.reveal_active_tab(cx));
+    workspace.read_with(&cx, |workspace, cx| {
+        let rows = workspace.sidebar_tab_rows(cx);
+        let (scroll, show) = workspace.tabs_visible_window(rows.len());
+        let slot = rows.reveal_index_of(19).expect("the active tab is listed");
+        assert!(
+            super::super::tab_scroll::index_visible(slot, scroll, show),
+            "the classic window keeps the active tab visible"
+        );
+    });
+    // 切回分组：窗口由 render 重算并回写。
+    enable_agent_sidebar(&mut cx);
+    workspace.update(&mut cx, |workspace, cx| workspace.reveal_active_tab(cx));
+    cx.run_until_parked();
+    assert_scroll_baseline_synced(&workspace, &mut cx);
+    workspace.read_with(&cx, |workspace, cx| {
+        let rows = workspace.sidebar_list_rows(cx);
+        let (heights, _) = workspace.rows_geometry(&rows, cx);
+        let window = workspace.rows_window(&rows, &heights);
+        let active_row = rows
+            .iter()
+            .position(|row| matches!(row, task_groups::SidebarRow::Tab { ix, .. } if *ix == 19))
+            .expect("the active task has a row");
+        assert!(
+            task_groups::row_index_visible(active_row, window.scroll, window.show),
+            "the grouped window keeps the active task visible"
+        );
+    });
+}
+
+/// 删除锚点的换算：被删块（条目，及其组清空时紧邻其上的组头）里位于窗口
+/// 顶之上的行数从基准里扣掉；组折叠时条目不在行模型，块以组头结束。
+#[gpui::test]
+fn removal_anchor_subtracts_only_the_rows_deleted_above_the_window(cx: &mut TestAppContext) {
+    let (_directory, workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    workspace.update(&mut cx, |workspace, cx| {
+        // 行模型 9 行：组头 + 两条任务 ×3（alpha[0,1] beta[2,3] gamma[4,5]）；
+        // 视口 66px 每窗一行（条目 64px）。收起 beta：它的任务不占行，被删块
+        // 只剩组头。
+        workspace.tabs_viewport_h = 66.0;
+        workspace.tabs_scroll_pending_reveal = false;
+        let beta = workspace.tab_group_info(2, cx).key.clone();
+        workspace.sidebar_groups.collapsed.insert(beta, true);
+        let remove = |workspace: &mut NebulaWorkspace,
+                      cx: &gpui::App,
+                      ix: usize,
+                      base: usize,
+                      expected: usize,
+                      why: &str| {
+            workspace.tabs_scroll = base;
+            let anchor = workspace.anchor_before_removal(ix, cx);
+            let _ = workspace.remove_tab_at(ix).expect("tab exists");
+            workspace.anchor_after_removal(anchor, cx);
+            assert_eq!(workspace.tabs_scroll, expected, "{why}");
+        };
+        remove(workspace, cx, 2, 5, 5, "a collapsed group that keeps tasks deletes no row");
+        // 窗口顶是 gamma 组头，beta 组头在它上一行。
+        remove(
+            workspace,
+            cx,
+            2,
+            4,
+            3,
+            "a collapsed group's heading above the window is subtracted",
+        );
+        remove(workspace, cx, 2, 4, 4, "a row deleted inside the window keeps the baseline");
+        // gamma 只剩它（下标 2）：删掉后组头一起消失，两行都在窗口之下。
+        remove(workspace, cx, 2, 0, 0, "rows deleted below the window keep the baseline");
+        remove(workspace, cx, 0, 2, 1, "a row deleted above the window is subtracted");
+        // alpha 只剩它（下标 0）、窗口顶正是它：删掉后组头一起消失，只有组头
+        // 在窗口之上。
+        remove(workspace, cx, 0, 1, 0, "only the heading above the window is subtracted");
+    });
+}
