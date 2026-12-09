@@ -139,6 +139,38 @@
   散装 `dist/Pebrel.app` 未被 `open` 启动。12:14 的包改名保留为
   `dist/Pebrel-v2.6.6-macos-x64-c4b50751.dmg` /
   `dist/Pebrel-v2.6.6-c4b50751.app`。分支已推送到 origin（968901e1 起）。
+- 2026-12-09 关闭当前标签后回到上次访问的标签 + 设置项归位（用户裁定；同
+  分支，已提交 6ad46504，未推送）：
+  - 起因：用户报告关掉当前任务后激活的是相邻位置的任务，而不是上一次访问
+    的那个。查证为上游行为：`finish_close_tab` 保下标（v2.6.6 与 upstream/main
+    是同一段，blame 467c087dc / f1572c7f7），fork 没有改过这条链路，工作区也
+    没有标签级 MRU（只有窗口级）。
+  - 新增开关 `tab_close_recent`（默认关，已开会话即时生效；交互 → 标签与
+    窗口，排在「新标签位置」之后）：开 = 关掉当前标签后回到上次访问的标签，
+    关后台标签不动当前标签。访问次序复用上游 `TabMeta::sidebar_selected`
+    （激活路径 `reveal_active_tab` 的打点），fork 分组树分支补上此前漏掉的
+    打点。实现：fork 独占 `workspace/tab_recency.rs`；上游文件只有行级插入
+    （`workspace.rs` 的 mod 声明 + `finish_close_tab` 两行、`tab_scroll.rs`
+    一行）。决策记录：
+    `architecture/notes/nebula_app/gpui_shell/workspace/2026-12-09-close-tab-returns-to-last-visited.md`。
+  - 「AI Agent 侧边栏」开关从「外观 → 高级」挪到「交互 → 标签与窗口」，缩进
+    挂在「标签栏位置」之下，仅选「左侧边栏」时显示；设置搜索关键词随之从
+    appearance 词条移到 interaction 词条（中英，appearance 词条还原为上游
+    原文），词条 id 未改。
+  - 边界：访问记录不持久化（重启后第一次关闭回落相邻标签）；落点是休眠
+    标签时显示休眠占位、不自动唤醒；runtime API / 托盘触发的聚焦不计入访问；
+    标签拖出窗口后源窗口的落点仍走上游规则。
+  - 验证（本机）：`nebula-settings` 117 过（新增往返 / 重置 2 条）；feature
+    版测试二进制定向 31 条全过（单测 2 + 设置页 2 条真实控件 + 关闭落点 3 条
+    真实控件 + 设置域与搜索回归）；变异验证——去掉分组分支的打点后分组树
+    那条测试失败（落到 0 号），另两条不受影响；全量并行（干净 HOME）3247 条
+    = 3202 过 / 3 败 / 42 ignored，3 败即既有本机环境项（flaky 项单跑过）；
+    `cargo check --tests --locked` 0 error（默认与 `--features
+    gpui-test-support` 两种配置）；fmt 0 差异；platform cfg 456/459；
+    `check_architecture.py --base v2.6.6` 0 ERROR；i18n 合同 24 过、行数预算
+    2 过、CI 镜像测试 18 过（新测试已入 nextest `theme-studio` 串行组）。
+  - 待办：实机验收未做（开关生效、设置页两行位置与缩进、切到「顶部」后
+    收起、搜索落点）。
 
 ### 高难度剩余项（先独立设计和验收，不与零碎修改混做）
 
