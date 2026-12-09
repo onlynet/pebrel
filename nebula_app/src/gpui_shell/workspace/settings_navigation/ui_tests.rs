@@ -1760,3 +1760,45 @@ fn removal_anchor_subtracts_only_the_rows_deleted_above_the_window(cx: &mut Test
         remove(workspace, cx, 0, 1, 0, "only the heading above the window is subtracted");
     });
 }
+
+/// 换到折叠组里的任务时自动展开它的组（用户 2026-12-09 裁定）：任务行重新
+/// 渲染并滚入列表视口；用户自己折叠的其它组保持折叠。
+#[gpui::test]
+fn activating_a_task_in_a_collapsed_group_expands_it(cx: &mut TestAppContext) {
+    let (directory, workspace, mut cx) = sidebar_with_three_project_groups(cx);
+    let (beta, gamma) =
+        (project_group_key(&directory, "beta"), project_group_key(&directory, "gamma"));
+    // 压矮窗口让列表溢出：视口约 200px（组头 + 两个条目）。
+    redraw(&mut cx);
+    let chrome =
+        900.0 - f32::from(workspace.read_with(&cx, |workspace, _| workspace.tabs_viewport_h));
+    cx.simulate_resize(gpui::size(px(1280.0), px(chrome + 200.0)));
+    cx.run_until_parked();
+    workspace.update(&mut cx, |workspace, cx| {
+        workspace.toggle_sidebar_group(beta.into(), cx);
+        workspace.toggle_sidebar_group(gamma.into(), cx);
+    });
+    cx.run_until_parked();
+    redraw(&mut cx);
+    assert!(cx.debug_bounds("sidebar-tab-5").is_none(), "the collapsed group hides its tasks");
+
+    // 通知点击、快捷键等切换入口都走 `activate_tab`：gamma 的 5 号在列表底部。
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(5, window, cx));
+    cx.run_until_parked();
+    assert_eq!(active_tab(&workspace, &cx), 5);
+    let row = tab_bounds("sidebar-tab-5", &mut cx);
+    let (top, bottom) = workspace.read_with(&cx, |workspace, _| {
+        (workspace.tabs_list_origin.y, workspace.tabs_list_origin.y + px(workspace.tabs_viewport_h))
+    });
+    assert!(
+        row.origin.y >= top && row.bottom() <= bottom + px(0.5),
+        "the activated task is revealed inside the list viewport"
+    );
+    assert!(cx.debug_bounds("sidebar-tab-2").is_none(), "other collapsed groups stay collapsed");
+
+    // 再换到另一个折叠组的任务：同样展开。
+    workspace.update_in(&mut cx, |workspace, window, cx| workspace.activate_tab(3, window, cx));
+    cx.run_until_parked();
+    tab_bounds("sidebar-tab-3", &mut cx);
+    assert_eq!(active_tab(&workspace, &cx), 3);
+}

@@ -340,13 +340,37 @@ impl NebulaWorkspace {
         self.reorder_tabs(order, window, cx);
     }
 
-    pub(super) fn mark_sidebar_tab_selected(&mut self) {
-        let Some(meta) = self.tab_meta.get_mut(self.active) else { return };
+    /// 给当前标签打「最近选中」点（经典侧栏「最近选中」排序与 `tab_recency`
+    /// 读同一字段）。返回这次是否换到了另一个标签——分组侧栏据此判定「切
+    /// 换」，只有换到组内任务时才自动展开分组链。
+    pub(super) fn mark_sidebar_tab_selected(&mut self) -> bool {
+        let Some(meta) = self.tab_meta.get_mut(self.active) else { return false };
         let last = &mut self.sidebar_tab_layout.last_selected;
-        if last.as_ref() != Some(&meta.runtime_id) {
-            *last = Some(meta.runtime_id.clone());
-            meta.sidebar_selected = Some(Instant::now());
+        if last.as_ref() == Some(&meta.runtime_id) {
+            return false;
         }
+        *last = Some(meta.runtime_id.clone());
+        meta.sidebar_selected = Some(Instant::now());
+        true
+    }
+
+    /// 换到组内任务时展开它的分组链（用户 2026-12-09 裁定：折叠组里的任务被
+    /// 激活时自动展开，随后的揭示才找得到它的行）：「当前任务」分区 → SSH
+    /// 分区 → 主机头 → 项目组。只改折叠位：行数只增，不需要钳制；行移位，
+    /// 菜单锚定的那一行不在原处了；调用方负责 notify。
+    pub(super) fn expand_active_tab_groups(&mut self, cx: &App) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let info = self.tab_group_info(self.active, cx);
+        self.tabs_section_collapsed = false;
+        if let Some(destination) = info.host.as_ref() {
+            self.ssh_section_collapsed = false;
+            let host = super::task_groups_ssh::host_key(destination);
+            self.sidebar_groups.collapsed.remove(&host);
+        }
+        self.sidebar_groups.collapsed.remove(&info.key);
+        self.tab_menu = None;
     }
 
     pub(super) fn toggle_sidebar_tab_group(

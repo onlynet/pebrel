@@ -1569,6 +1569,99 @@ mod ssh_sidebar_group_tests {
         });
     }
 
+    /// 换到折叠组里的 SSH 任务时展开整条分组链（用户 2026-12-09 裁定）：
+    /// 「当前任务」分区、SSH 分区、主机头、项目子组。
+    #[gpui::test]
+    fn activating_a_task_in_a_collapsed_ssh_chain_expands_every_level(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::gpui_shell::init(cx, Default::default());
+            windowing::initialize(cx, crate::runtime_api::RuntimeHub::new());
+        });
+        let mut created = None;
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let entity = cx.new(|cx| {
+                let mut workspace = NebulaWorkspace::new(
+                    window,
+                    None,
+                    None,
+                    1,
+                    crate::runtime_api::RuntimeHub::new(),
+                    windowing::WorkspaceStartup::Empty,
+                    windowing::WindowRole::Regular,
+                    cx,
+                );
+                let local = workspace.new_pane(
+                    (80, 24),
+                    TerminalLaunch::Local {
+                        cwd: Some(r"D:\src\pebrel".into()),
+                        shell: Some(nebula_terminal::tty::Shell::new(
+                            "pebrel-test-missing-shell-executable".into(),
+                            vec![],
+                        )),
+                        shell_name: None,
+                    },
+                    None,
+                    window,
+                    cx,
+                );
+                local.view.update(cx, |view, _| view.install_completion_test_session());
+                // 走唯一插入口：`tab_meta` 与 `tabs` 同下标，「是否换到另一个
+                // 标签」的判定读它（`push_terminal_tab` 只推 `tabs`）。
+                let insert = |workspace: &mut NebulaWorkspace, pane: TerminalPane| {
+                    let focused = pane.id;
+                    workspace.insert_tab_at(
+                        workspace.tabs.len(),
+                        WorkspaceTab::Terminal {
+                            panes: vec![pane],
+                            tree: SplitTree::leaf(focused),
+                            focused,
+                            zoomed: false,
+                            broadcast: false,
+                        },
+                        TabMeta::default(),
+                    );
+                };
+                insert(&mut workspace, local);
+                let remote = ssh_pane(&mut workspace, None, window, cx);
+                remote.view.update(cx, |view, _| view.cwd = "/srv/work/pebrel".into());
+                insert(&mut workspace, remote);
+                workspace
+            });
+            created = Some(entity.clone());
+            gpui_component::Root::new(entity, window, cx)
+        });
+        let entity = created.unwrap();
+        window.update(|_, cx| {
+            // 揭示按全局开关分派：分组分支才展开分组链。
+            let mut settings = crate::gpui_shell::config::Settings::factory_baseline_settings();
+            settings.ai_agent_sidebar = true;
+            cx.set_global(settings);
+            entity.update(cx, |workspace, cx| {
+                let key = workspace.tab_group_info(1, cx).key.clone();
+                let host = super::task_groups_ssh::host_key("build@example.test");
+                workspace.tabs_section_collapsed = true;
+                workspace.ssh_section_collapsed = true;
+                workspace.sidebar_groups.collapsed.insert(host, true);
+                workspace.sidebar_groups.collapsed.insert(key, true);
+                // 从本地任务换到 SSH 任务（下标 1）。
+                workspace.active = 1;
+                workspace.reveal_active_tab(cx);
+                assert!(!workspace.tabs_section_collapsed, "the tabs section expands");
+                assert!(!workspace.ssh_section_collapsed, "the ssh section expands");
+                assert!(
+                    workspace.sidebar_groups.collapsed.values().all(|collapsed| !*collapsed),
+                    "the host heading and the project group expand"
+                );
+                let rows = workspace.sidebar_list_rows(cx);
+                assert!(
+                    rows.iter().any(|row| matches!(row, SidebarRow::Tab { ix: 1 })),
+                    "the ssh task has its row back"
+                );
+            });
+        });
+    }
+
     /// 点击沿（开抽屉/切到 Git 视图）请求远端 Git 面板强制刷新（用户 10-19
     /// 报障）；开在 Files、关抽屉都不置位。网络侧由 `route_remote_git` 消费
     /// （example.test 连接必然失败是本 harness 的既有约定，不影响纯状态断言）。

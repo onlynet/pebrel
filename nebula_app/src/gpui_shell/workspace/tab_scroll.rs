@@ -266,12 +266,18 @@ impl NebulaWorkspace {
     /// （2026-11-06 裁定与经典侧栏行为对齐）。render 算出的窗口由
     /// [`Self::sync_tabs_scroll_to`] 回写成基准（2026-12-09 裁定：此前揭示
     /// 结果只是虚拟的，切到窗口外的标签后再点可见任务会以旧基准重算而
-    /// 跳动）。顶栏（ScrollHandle）立即滚。
+    /// 跳动）。换到另一个标签时先展开它的分组链（用户 2026-12-09 裁定，
+    /// [`Self::expand_active_tab_groups`]），揭示才找得到它的行。顶栏
+    /// （ScrollHandle）立即滚。
     pub(super) fn reveal_active_tab(&mut self, cx: &gpui::App) {
         if crate::gpui_shell::config::ai_agent_sidebar(cx) {
             // 「最近选中时间」两个分支都要记：关闭当前标签后回到上次访问的
-            // 标签（`tab_recency`）读它，与侧栏用哪种行模型无关。
-            self.mark_sidebar_tab_selected();
+            // 标签（`tab_recency`）读它，与侧栏用哪种行模型无关。换到另一个
+            // 标签才展开分组链：active 没变的揭示（设置热应用、移动标签、关
+            // 后台标签）不动用户自己折叠的组。
+            if self.mark_sidebar_tab_selected() {
+                self.expand_active_tab_groups(cx);
+            }
             self.tabs_scroll_pending_reveal = true;
         } else {
             self.mark_sidebar_tab_selected();

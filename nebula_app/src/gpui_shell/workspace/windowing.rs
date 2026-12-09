@@ -101,6 +101,8 @@ use crate::runtime_api::{
 #[cfg(all(test, feature = "gpui-test-support"))]
 mod delegation_tests;
 #[cfg(all(test, feature = "gpui-test-support"))]
+mod notification_focus_tests;
+#[cfg(all(test, feature = "gpui-test-support"))]
 mod runtime_resize_tests;
 #[cfg(all(test, feature = "gpui-test-support"))]
 mod transfer_tests;
@@ -1206,6 +1208,10 @@ pub(crate) fn focus_notification(pane_id: Option<u64>, cx: &mut App) {
             if let Some(meta) = workspace.tab_meta.get_mut(tab_ix) {
                 meta.has_bell = false;
             }
+            // fork 增量：通知是显式请求看到这个任务。换到别的任务时上面的
+            // `activate_tab` 已展开它的分组链；当前标签没变的那次揭示不展开，
+            // 所以这里再展开一次（幂等）。
+            workspace.expand_active_tab_groups(cx);
             workspace.reveal_active_tab(cx);
             workspace.focus_active(window, cx);
             workspace.sync_side_panel_to_active(true, cx);
